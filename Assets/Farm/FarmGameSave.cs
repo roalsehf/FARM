@@ -10,12 +10,13 @@ namespace GridFarm
         [Serializable]
         sealed class SaveData
         {
-            public int version = 1, money;
+            public int version = 2, money, fieldLevel;
             public float resetRemaining;
             public bool autoResetUnlocked, autoResetEnabled;
             public string equipped, actors;
             public FarmStock bag, handDepot, vehicleDepot;
-            public List<PlotRecord> plots = new();
+            public PlotRecord field;
+            public List<PlotRecord> plots;
             public List<ToolRecord> tools = new();
         }
 
@@ -24,6 +25,7 @@ namespace GridFarm
         {
             public string id, planted, nextCrop;
             public bool unlocked;
+            public int width, depth;
             public List<int> harvested = new();
         }
 
@@ -31,10 +33,8 @@ namespace GridFarm
         sealed class ToolRecord
         {
             public string id;
-            public int level;
         }
 
-        readonly Dictionary<string, PlotRecord> restoredPlots = new(StringComparer.Ordinal);
         static string SavePath => Path.Combine(Application.persistentDataPath, "farm-save-v1.json");
 
         SaveData ReadSave()
@@ -50,7 +50,7 @@ namespace GridFarm
             try
             {
                 var data = JsonUtility.FromJson<SaveData>(File.ReadAllText(path));
-                if (data != null && data.version == 1)
+                if (data != null && (data.version == 1 || data.version == 2))
                     return data;
                 Debug.LogWarning("Unknown farm save version: " + path);
             }
@@ -62,10 +62,10 @@ namespace GridFarm
             return null;
         }
 
-        void ApplySave(SaveData save)
+        PlotRecord ApplySave(SaveData save)
         {
             if (save == null)
-                return;
+                return null;
             Money = Mathf.Max(0, save.money);
             ResetRemaining = Mathf.Clamp(save.resetRemaining, 0, resetCooldownSeconds);
             AutoResetUnlocked = save.autoResetUnlocked;
@@ -73,22 +73,14 @@ namespace GridFarm
             bag.Restore(save.bag, IsKnownCrop);
             handDepot.Restore(save.handDepot, IsKnownCrop);
             vehicleDepot.Restore(save.vehicleDepot, IsKnownCrop);
-            foreach (var record in save.plots ?? new List<PlotRecord>())
+            FieldLevel = Mathf.Clamp(save.fieldLevel, 0, MaxFieldLevel);
+            var savedField = save.version == 1 ? MigrateLegacyField(save.plots) : save.field;
+            if (savedField?.id == Field.id)
             {
-                if (record?.id == null || record.harvested == null)
-                    continue;
-                restoredPlots[record.id] = record;
-            }
-            for (int i = 0; i < plots.Length; i++)
-            {
-                var plot = plots[i];
-                if (!restoredPlots.TryGetValue(plot.id, out var record))
-                    continue;
-                unlocked[i] = unlocked[i] || record.unlocked;
-                if (IsKnownCrop(record.planted))
-                    planted[i] = record.planted;
-                if (IsKnownCrop(record.nextCrop))
-                    pendingCrop[i] = record.nextCrop;
+                if (IsKnownCrop(savedField.planted))
+                    planted = savedField.planted;
+                if (IsKnownCrop(savedField.nextCrop))
+                    pendingCrop = savedField.nextCrop;
             }
             foreach (var record in save.tools ?? new List<ToolRecord>())
             {
@@ -96,11 +88,50 @@ namespace GridFarm
                     continue;
                 int index = Array.FindIndex(equipment, config => config.equipmentId == record.id);
                 if (index >= 0)
-                    levels[index] = Mathf.Clamp(record.level, 0, equipment[index].upgradeLevels.Length - 1);
+                    ownedTools[index] = true;
             }
             int equipped = Array.FindIndex(equipment, config => config.equipmentId == save.equipped);
-            if (equipped >= 0 && levels[equipped] >= 0)
+            if (equipped >= 0 && ownedTools[equipped])
                 equippedTool = equipped;
+            return savedField?.id == Field.id ? savedField : null;
+        }
+
+        PlotRecord MigrateLegacyField(List<PlotRecord> oldPlots)
+        {
+            const int oldStarterSize = 10;
+            var savedField = oldPlots?.Find(plot => plot?.id == Field.id);
+            if (savedField == null)
+                return null;
+
+            // Keep the former starter grid and convert purchased parcels into expansion steps.
+            while (FieldLevel < MaxFieldLevel && (FieldWidth < oldStarterSize || FieldDepth < oldStarterSize))
+                FieldLevel++;
+            var purchased = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var plot in oldPlots)
+            {
+                if (plot != null && plot.unlocked && !string.IsNullOrEmpty(plot.id) && plot.id != Field.id)
+                    purchased.Add(plot.id);
+            }
+            FieldLevel = Mathf.Min(MaxFieldLevel, FieldLevel + purchased.Count);
+            savedField.width = oldStarterSize;
+            savedField.depth = oldStarterSize;
+            return savedField;
+        }
+
+        void RestoreHarvestedCells(PlotRecord record)
+        {
+            if (record?.harvested == null || record.width <= 0 || record.depth <= 0)
+                return;
+            var harvested = new HashSet<int>(record.harvested);
+            foreach (var cell in cells)
+            {
+                if (cell.X >= record.width || cell.Z >= record.depth ||
+                    !harvested.Contains(cell.Z * record.width + cell.X))
+                    continue;
+                cell.Ready = false;
+                cell.Visual.SetActive(false);
+                RemainingCells--;
+            }
         }
 
         bool IsKnownCrop(string id) => !string.IsNullOrEmpty(id) && cropById.ContainsKey(id);
@@ -114,6 +145,7 @@ namespace GridFarm
             var data = new SaveData
             {
                 money = Money,
+                fieldLevel = FieldLevel,
                 resetRemaining = ResetRemaining,
                 autoResetUnlocked = AutoResetUnlocked,
                 autoResetEnabled = AutoResetEnabled,
@@ -121,30 +153,25 @@ namespace GridFarm
                 actors = actors?.ExportState(),
                 bag = bag,
                 handDepot = handDepot,
-                vehicleDepot = vehicleDepot
-            };
-            for (int i = 0; i < plots.Length; i++)
-            {
-                data.plots.Add(new PlotRecord
+                vehicleDepot = vehicleDepot,
+                field = new PlotRecord
                 {
-                    id = plots[i].id,
-                    unlocked = unlocked[i],
-                    planted = planted[i],
-                    nextCrop = pendingCrop[i]
-                });
-            }
+                    id = Field.id, planted = planted, nextCrop = pendingCrop,
+                    unlocked = true, width = FieldWidth, depth = FieldDepth
+                }
+            };
             foreach (var cell in cells)
             {
                 if (!cell.Ready)
-                    data.plots[cell.PlotIndex].harvested.Add(cell.Z * plots[cell.PlotIndex].width + cell.X);
+                    data.field.harvested.Add(cell.Z * FieldWidth + cell.X);
             }
             for (int i = 0; i < equipment.Length; i++)
             {
-                if (levels[i] >= 0)
-                    data.tools.Add(new ToolRecord { id = equipment[i].equipmentId, level = levels[i] });
+                if (ownedTools[i])
+                    data.tools.Add(new ToolRecord { id = equipment[i].equipmentId });
             }
 
-            nextAutoSave = Time.unscaledTime + 8f;
+            nextAutoSave = Time.unscaledTime + Mathf.Max(1f, autosaveInterval);
             try
             {
                 string path = SavePath;

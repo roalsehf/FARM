@@ -4,14 +4,20 @@ namespace GridFarm
 {
     public enum FarmStationKind
     {
-        Reset, Sale, Upgrade, Craft, Expansion, Workers, Vehicles, Unload
+        Reset = 0,
+        Sale = 1,
+        Craft = 3,
+        Expansion = 4,
+        Workers = 5,
+        Vehicles = 6,
+        Unload = 7
     }
 
     public sealed class FarmStation : MonoBehaviour
     {
-        public string title;
-        public FarmStationKind kind;
-        public Color accent = new(.82f, .62f, .25f);
-        [Min(1)] public float interactionDistance = 3;
+        [InspectorName("시설 메뉴 이름")] public string title;
+        [InspectorName("시설 기능")] public FarmStationKind kind;
+        [InspectorName("메뉴 강조색")] public Color accent = new(.82f, .62f, .25f);
+        [InspectorName("상호작용 거리 (m)"), Min(1)] public float interactionDistance = 3;
     }
 }

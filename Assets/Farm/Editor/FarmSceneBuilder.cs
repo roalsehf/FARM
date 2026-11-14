@@ -29,7 +29,6 @@ namespace GridFarm
         private readonly System.Random random = new(2817);
 
         private Material turf;
-        private Material turfLight;
         private Material verge;
         private Material road;
         private Material roadLight;
@@ -44,7 +43,6 @@ namespace GridFarm
         private int prefabInstances;
         private int geometryInstances;
 
-        [MenuItem("Grid Farm/Regenerate Farm Scene")]
         public static void Build()
         {
             if (!Application.isBatchMode)
@@ -82,10 +80,10 @@ namespace GridFarm
             farm.stations = stations.ToArray();
             farm.crops = new[]
             {
-                Crop("wheat", "밀", 3, 1, "Env_Plant_Maze", 0.86f),
-                Crop("carrot", "당근", 5, 2, "Env_Plant_Carrot", 0.48f),
-                Crop("cabbage", "양배추", 8, 3, "Env_Plant_Cabbage", 0.58f),
-                Crop("corn", "옥수수", 12, 4, "Env_Plant_Corn_Mature", 1.07f)
+                Crop("wheat", "밀", 3, 0, "Env_Plant_Maze", 0.86f),
+                Crop("carrot", "당근", 5, 1, "Env_Plant_Carrot", 0.48f),
+                Crop("cabbage", "양배추", 8, 2, "Env_Plant_Cabbage", 0.58f),
+                Crop("corn", "옥수수", 12, 3, "Env_Plant_Corn_Mature", 1.07f)
             };
 
             AssetDatabase.SaveAssets();
@@ -107,7 +105,6 @@ namespace GridFarm
         private void CreatePalette()
         {
             turf = Surface("01 Meadow", "#8EAD59");
-            turfLight = Surface("02 Sunlit verge", "#A5BA64");
             verge = Surface("04 Grassy road shoulder", "#B6B974");
             road = Surface("05 Honey gravel", "#D6B584");
             roadLight = Surface("06 Light limestone", "#E4CD9D");
@@ -158,8 +155,9 @@ namespace GridFarm
 
         private void CreatePlayer(FarmGame farm)
         {
-            Transform player = At(null, "Player", 0, 0.05f, -28);
+            Transform player = At(null, "Player", 0, 0.05f, -32);
             player.tag = "Player";
+            player.rotation = Quaternion.Euler(0, -6, 0);
             CharacterController controller = player.gameObject.AddComponent<CharacterController>();
             controller.height = 1.82f;
             controller.radius = 0.32f;
@@ -218,11 +216,11 @@ namespace GridFarm
             actors.navigation = surface;
         }
 
-        private FarmCrop Crop(string id, string title, int price, int plotsNeeded, string asset, float visualSpan)
+        private FarmCrop Crop(string id, string title, int price, int fieldLevel, string asset, float visualSpan)
         {
             return new FarmCrop
             {
-                id = id, title = title, price = price, unlockPlots = plotsNeeded,
+                id = id, title = title, price = price, unlockFieldLevel = fieldLevel,
                 visual = Prefab(Environment, asset), visualSpan = visualSpan
             };
         }

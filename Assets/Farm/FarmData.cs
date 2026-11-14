@@ -9,19 +9,29 @@ namespace GridFarm
     {
         public string id, title, cropId;
         public Transform origin, initialVisuals;
-        [Min(1)] public int width = 10, depth = 10;
-        [Min(0)] public int cost;
-        [Min(.25f)] public float cellSize = 1;
-        public GameObject lockedMarker;
+        [InspectorName("시작 가로 칸 수"), Min(1)] public int width = 6;
+        [InspectorName("시작 세로 칸 수"), Min(1)] public int depth = 6;
+        [InspectorName("한 칸의 크기 (m)"), Min(.25f)] public float cellSize = 1;
         public GameObject cultivatedGround;
+        public FarmPlotExpansion[] expansions = Array.Empty<FarmPlotExpansion>();
+    }
+
+    [Serializable]
+    public sealed class FarmPlotExpansion
+    {
+        [InspectorName("가로 칸 수"), Min(1)] public int width;
+        [InspectorName("세로 칸 수"), Min(1)] public int depth;
+        [InspectorName("확장 비용"), Min(0)] public int cost;
+        public GameObject ground;
     }
 
     [Serializable]
     public sealed class FarmCrop
     {
         public string id, title;
-        [Min(1)] public int price = 1;
-        [Min(1)] public int unlockPlots = 1;
+        [InspectorName("개당 판매가"), Min(1)] public int price = 1;
+        [InspectorName("작물 변경 비용"), Min(1)] public int changeCost = 75;
+        [InspectorName("필요 농지 확장 단계"), Min(0)] public int unlockFieldLevel;
         [Min(.1f)] public float visualSpan = .9f;
         public GameObject visual;
     }
@@ -29,9 +39,12 @@ namespace GridFarm
     [Serializable]
     public struct HarvestLevelStats
     {
-        [Min(1)] public int widthCells, depthCells, maxHarvestCells, itemsPerCell;
-        [Min(.08f)] public float attackCooldown;
-        [Min(.25f)] public float reachMeters;
+        [InspectorName("수확 가로 칸 수"), Min(1)] public int widthCells;
+        [InspectorName("수확 전방 칸 수"), Min(1)] public int depthCells;
+        [InspectorName("타격당 최대 수확 칸"), Min(1)] public int maxHarvestCells;
+        [InspectorName("칸당 획득량"), Min(1)] public int itemsPerCell;
+        [InspectorName("타격 간격 (초)"), Min(.08f)] public float attackCooldown;
+        [InspectorName("수확 도달 거리 (m)"), Min(.25f)] public float reachMeters;
 
         public HarvestLevelStats(int width, int depth, int maxCells, int items, float cooldown, float reach)
         {
@@ -48,37 +61,36 @@ namespace GridFarm
     public sealed class EquipmentConfig
     {
         public string equipmentId, displayName;
-        [Min(0)] public int craftCost, materialCount;
-        public string materialId;
-        public HarvestLevelStats[] upgradeLevels = new HarvestLevelStats[6];
+        [InspectorName("제작 비용"), Min(0)] public int craftCost;
+        [InspectorName("필요 작물 ID")] public string materialId;
+        [InspectorName("필요 작물 수량"), Min(0)] public int materialCount;
+        [InspectorName("수확 성능")] public HarvestLevelStats stats;
+        [SerializeField, HideInInspector] private HarvestLevelStats[] upgradeLevels;
 
-        public HarvestLevelStats GetStats(int level) =>
-            upgradeLevels[Mathf.Clamp(level, 0, upgradeLevels.Length - 1)];
+        public void MigrateLegacyStats()
+        {
+            if (stats.widthCells <= 0)
+                stats = upgradeLevels != null && upgradeLevels.Length > 0
+                    ? upgradeLevels[0] : new HarvestLevelStats(1, 1, 1, 1, .8f, 1.6f);
+            upgradeLevels = null;
+            if (equipmentId == "sickle_02" && displayName == "강화 낫")
+                displayName = "개량 낫";
+        }
 
         public static EquipmentConfig[] Defaults() => new[]
         {
-            Make("sickle_01", "낡은 낫", 0, "wheat", 0,
-                new(1,1,1,1,.80f,1.6f), new(1,1,1,2,.73f,1.7f), new(1,2,2,2,.68f,2),
-                new(1,2,2,2,.61f,2.1f), new(2,2,3,2,.55f,2.2f), new(2,2,4,2,.49f,2.3f)),
-            Make("sickle_02", "강화 낫", 135, "wheat", 12,
-                new(1,3,3,1,.65f,2.9f), new(2,3,4,1,.61f,3), new(2,3,5,2,.56f,3.1f),
-                new(2,3,6,2,.52f,3.2f), new(3,3,7,2,.49f,3.3f), new(3,3,8,2,.45f,3.4f)),
-            Make("sickle_03", "대형 낫", 310, "carrot", 15,
-                new(3,3,5,2,.80f,3), new(3,3,6,2,.72f,3.1f), new(3,4,8,2,.65f,3.6f),
-                new(4,4,10,2,.58f,3.7f), new(4,4,12,3,.51f,3.9f), new(4,4,14,3,.46f,4)),
-            Make("mower_01", "예초기", 540, "cabbage", 20,
-                new(5,3,10,2,.35f,3.2f), new(5,3,11,2,.34f,3.3f), new(5,4,13,2,.33f,3.8f),
-                new(5,4,15,3,.32f,4), new(5,4,17,3,.31f,4.1f), new(5,5,19,3,.30f,4.6f)),
-            Make("harvester_01", "수확 기계", 900, "corn", 30,
-                new(5,5,20,3,.25f,4.7f), new(5,5,21,3,.24f,4.8f), new(6,5,24,3,.23f,4.9f),
-                new(6,5,27,4,.22f,5), new(6,6,30,4,.21f,5.6f), new(7,6,34,4,.20f,5.8f))
+            Make("sickle_01", "낡은 낫", 0, "wheat", 0, new(1, 1, 1, 1, .80f, 1.6f)),
+            Make("sickle_02", "개량 낫", 135, "wheat", 12, new(1, 3, 3, 1, .65f, 2.9f)),
+            Make("sickle_03", "대형 낫", 310, "carrot", 15, new(3, 3, 5, 2, .80f, 3f)),
+            Make("mower_01", "예초기", 540, "cabbage", 20, new(5, 3, 10, 2, .35f, 3.2f)),
+            Make("harvester_01", "수확 기계", 900, "corn", 30, new(5, 5, 20, 3, .25f, 4.7f))
         };
 
         static EquipmentConfig Make(string id, string title, int cost, string crop, int count,
-            params HarvestLevelStats[] levels) => new()
+            HarvestLevelStats stats) => new()
         {
             equipmentId = id, displayName = title, craftCost = cost, materialId = crop,
-            materialCount = count, upgradeLevels = levels
+            materialCount = count, stats = stats
         };
     }
 
@@ -182,10 +194,20 @@ namespace GridFarm
             Clear();
             if (source?.items == null)
                 return;
-            foreach (var item in source.items)
+
+            int configuredCapacity = capacity;
+            capacity = 0;
+            try
             {
-                if (item != null && knownCrop(item.id))
-                    TryAdd(item.id, Mathf.Min(item.count, Capacity - Count));
+                foreach (var item in source.items)
+                {
+                    if (item != null && knownCrop(item.id))
+                        TryAdd(item.id, Mathf.Min(item.count, Capacity - Count));
+                }
+            }
+            finally
+            {
+                capacity = configuredCapacity;
             }
         }
     }

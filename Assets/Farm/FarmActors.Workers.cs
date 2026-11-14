@@ -13,15 +13,14 @@ namespace GridFarm
         private static readonly int WalkSpeed = Animator.StringToHash("Speed_f");
         private static readonly int Grounded = Animator.StringToHash("Grounded");
 
-        [SerializeField] private WorkerLevel[] workerLevels =
-        {
-            new WorkerLevel(2.5f, 0.90f, 1, 1, 20, 135),
-            new WorkerLevel(2.8f, 0.80f, 1, 1, 24, 220),
-            new WorkerLevel(3.0f, 0.71f, 1, 2, 30, 340),
-            new WorkerLevel(3.2f, 0.64f, 2, 2, 38, 480),
-            new WorkerLevel(3.4f, 0.57f, 2, 2, 48, 660),
-            new WorkerLevel(3.6f, 0.48f, 3, 3, 60, 0)
-        };
+        [Header("주민 고용·작업 성능")]
+        [SerializeField, Min(0), Tooltip("첫 주민을 고용하는 비용(G)입니다.")]
+        private int workerHireBasePrice = 225;
+        [SerializeField, Min(0), Tooltip("이미 고용한 주민 한 명당 추가되는 비용(G)입니다.")]
+        private int workerHirePriceIncrement = 180;
+        [SerializeField] private WorkerSettings workerSettings = new WorkerSettings(2.5f, .9f, 1, 1, 20);
+
+        private int WorkerHirePrice(int hiredCount) => workerHireBasePrice + hiredCount * workerHirePriceIncrement;
 
         private void EnsureNavigation()
         {
@@ -38,32 +37,28 @@ namespace GridFarm
         {
             if (workers.Count < WorkerLimit)
             {
-                int price = 225 + workers.Count * 180;
+                int slot = workers.Count;
+                int price = WorkerHirePrice(slot);
                 yield return new FarmOption
                 {
-                    Title = $"주민 고용 · {WorkerNames[workers.Count]}",
+                    Title = $"주민 고용 · {WorkerNames[slot]}",
                     Detail = "가까운 작물을 수확하고 판매소로 운반해 두 적재함의 작물을 함께 판매합니다.",
                     ActionLabel = $"{price:N0} G · 고용",
                     Enabled = game.Money >= price && workerPrefab != null && workerSpawn != null,
-                    Execute = () => HireWorker(game, price)
+                    Execute = () => HireWorker(game, slot)
                 };
             }
 
             foreach (var worker in workers)
             {
-                int level = worker.State.level;
-                var stats = workerLevels[level];
-                bool canUpgrade = level < workerLevels.Length - 1;
                 yield return new FarmOption
                 {
-                    Title = $"{WorkerNames[worker.State.id]} +{level}",
-                    Detail = $"{WorkerActivity(worker)} · 가방 {worker.State.stock.Count}/{stats.capacity} · 칸당 {stats.itemsPerCell}개",
-                    ActionLabel = canUpgrade ? $"{stats.nextPrice:N0} G · 강화" : "최고 단계",
-                    Enabled = canUpgrade && game.Money >= stats.nextPrice,
-                    Execute = () => UpgradeWorker(game, worker)
+                    Title = WorkerNames[worker.State.id],
+                    Detail = $"{WorkerActivity(worker)} · 가방 {worker.State.stock.Count}/{worker.State.stock.Capacity} · 칸당 {workerSettings.ItemsPerCell}개",
+                    ActionLabel = "고용됨",
+                    Enabled = false
                 };
             }
-
         }
 
         private static string WorkerActivity(Worker worker)
@@ -73,9 +68,10 @@ namespace GridFarm
             return worker.Target != null ? "수확 중" : "대기 중";
         }
 
-        private void HireWorker(FarmGame game, int price)
+        private void HireWorker(FarmGame game, int slot)
         {
-            if (workers.Count >= WorkerLimit || workerPrefab == null || workerSpawn == null || game.Money < price)
+            int price = WorkerHirePrice(slot);
+            if (workers.Count != slot || slot >= WorkerLimit || workerPrefab == null || workerSpawn == null || game.Money < price)
                 return;
 
             EnsureNavigation();
@@ -92,18 +88,6 @@ namespace GridFarm
             int id = workers.Count;
             CreateWorker(new WorkerState { id = id, position = hit.position, yaw = workerSpawn.eulerAngles.y });
             game.Notify($"{WorkerNames[id]} 님이 농장에 합류했습니다.");
-            game.MarkDirty();
-        }
-
-        private void UpgradeWorker(FarmGame game, Worker worker)
-        {
-            int level = worker.State.level;
-            if (level >= workerLevels.Length - 1 || !game.Spend(workerLevels[level].nextPrice))
-                return;
-
-            worker.State.level++;
-            ApplyWorkerStats(worker);
-            game.Notify($"{WorkerNames[worker.State.id]} +{worker.State.level} 강화 완료");
             game.MarkDirty();
         }
 
@@ -155,17 +139,9 @@ namespace GridFarm
                 agent.agentTypeID = navigation.agentTypeID;
 
             state.stock ??= new FarmStock();
-            state.level = Mathf.Clamp(state.level, 0, workerLevels.Length - 1);
-            var worker = new Worker(state, body, visual, agent, animator);
-            ApplyWorkerStats(worker);
-            workers.Add(worker);
-        }
-
-        private void ApplyWorkerStats(Worker worker)
-        {
-            var stats = workerLevels[worker.State.level];
-            worker.Agent.speed = stats.moveSpeed;
-            worker.State.stock.capacity = stats.capacity;
+            state.stock.capacity = workerSettings.Capacity;
+            agent.speed = workerSettings.moveSpeed;
+            workers.Add(new Worker(state, body, visual, agent, animator));
         }
 
         private void TickWorkers(FarmGame game, float deltaTime)
@@ -182,8 +158,7 @@ namespace GridFarm
                 if (worker.Animator != null && worker.Animator.runtimeAnimatorController != null)
                     worker.Animator.SetFloat(WalkSpeed, worker.Agent.velocity.sqrMagnitude > 0.15f ? 0.38f : 0f, 0.12f, deltaTime);
 
-                var stats = workerLevels[worker.State.level];
-                if (worker.Delivering || worker.State.stock.Count > stats.capacity - stats.itemsPerCell)
+                if (worker.Delivering || worker.State.stock.Count > worker.State.stock.Capacity - workerSettings.ItemsPerCell)
                 {
                     Deliver(game, worker);
                     continue;
@@ -210,7 +185,7 @@ namespace GridFarm
                     continue;
                 }
                 if (worker.NextAction <= 0 && HorizontalDistanceSquared(worker.Body.position, worker.Target.Position) < 0.82f * 0.82f)
-                    HarvestWorkerCrop(game, worker, stats);
+                    HarvestWorkerCrop(game, worker);
             }
         }
 
@@ -252,19 +227,19 @@ namespace GridFarm
             return false;
         }
 
-        private void HarvestWorkerCrop(FarmGame game, Worker worker, WorkerLevel stats)
+        private void HarvestWorkerCrop(FarmGame game, Worker worker)
         {
             var target = worker.Target;
             worker.Target = null;
             worker.Agent.ResetPath();
-            worker.NextAction = stats.harvestInterval;
+            worker.NextAction = workerSettings.harvestInterval;
             worker.NextSearch = 0;
 
-            if (!game.TryHarvest(target, worker.State.stock, stats.itemsPerCell))
+            if (!game.TryHarvest(target, worker.State.stock, workerSettings.ItemsPerCell))
                 return;
 
             worker.Gesture = 1;
-            int remaining = stats.cellsPerAction - 1;
+            int remaining = workerSettings.cellsPerAction - 1;
             if (remaining <= 0)
                 return;
 
@@ -272,7 +247,7 @@ namespace GridFarm
             {
                 if (!cell.Ready || IsReserved(cell, worker) ||
                     HorizontalDistanceSquared(cell.Position, target.Position) > 1.45f * 1.45f ||
-                    !game.TryHarvest(cell, worker.State.stock, stats.itemsPerCell))
+                    !game.TryHarvest(cell, worker.State.stock, workerSettings.ItemsPerCell))
                     continue;
                 if (--remaining == 0)
                     break;
@@ -321,23 +296,24 @@ namespace GridFarm
         }
 
         [Serializable]
-        private struct WorkerLevel
+        private struct WorkerSettings
         {
-            public float moveSpeed;
-            public float harvestInterval;
-            public int cellsPerAction;
-            public int itemsPerCell;
-            public int capacity;
-            public int nextPrice;
+            [Min(.1f), Tooltip("주민의 이동 속도(m/s)입니다.")] public float moveSpeed;
+            [Min(.05f), Tooltip("수확 동작 사이의 시간(초)입니다.")] public float harvestInterval;
+            [Min(1), Tooltip("한 번에 수확할 수 있는 칸 수입니다.")] public int cellsPerAction;
+            [Min(1), Tooltip("한 칸에서 얻는 작물 수입니다.")] public int itemsPerCell;
+            [Min(1), Tooltip("판매소로 한 번에 운반할 수 있는 작물 수입니다.")] public int capacity;
 
-            public WorkerLevel(float speed, float interval, int cells, int items, int bag, int price)
+            public int Capacity => Mathf.Max(1, capacity);
+            public int ItemsPerCell => Mathf.Clamp(itemsPerCell, 1, Capacity);
+
+            public WorkerSettings(float speed, float interval, int cells, int items, int bag)
             {
                 moveSpeed = speed;
                 harvestInterval = interval;
                 cellsPerAction = cells;
                 itemsPerCell = items;
                 capacity = bag;
-                nextPrice = price;
             }
         }
 

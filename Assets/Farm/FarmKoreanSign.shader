@@ -5,6 +5,9 @@ Shader "Grid Farm/Korean Sign"
         _MainTex ("Lettering", 2D) = "white" {}
         _Tint ("Letter Tint", Color) = (1, 1, 1, 1)
         _Billboard ("Face Camera", Float) = 0
+        [HideInInspector] _TextScale ("Text Scale", Float) = 1
+        [HideInInspector] _GlyphAtlas ("Glyph Atlas", Float) = 0
+        [HideInInspector] _GlyphTexelSize ("Glyph Texel Size", Vector) = (0, 0, 0, 0)
     }
 
     SubShader
@@ -30,6 +33,9 @@ Shader "Grid Farm/Korean Sign"
             CBUFFER_START(UnityPerMaterial)
                 float4 _Tint;
                 float _Billboard;
+                float _TextScale;
+                float _GlyphAtlas;
+                float4 _GlyphTexelSize;
             CBUFFER_END
 
             struct Attributes
@@ -46,7 +52,8 @@ Shader "Grid Farm/Korean Sign"
 
             Varyings Vert(Attributes input)
             {
-                float3 worldPosition = TransformObjectToWorld(input.positionOS);
+                float3 localPosition = input.positionOS * _TextScale;
+                float3 worldPosition = TransformObjectToWorld(localPosition);
                 if (_Billboard > 0.5)
                 {
                     float3 center = TransformObjectToWorld(float3(0, 0, 0));
@@ -55,8 +62,8 @@ Shader "Grid Farm/Korean Sign"
                     right = rightLength > 0.0001 ? right / rightLength : float3(1, 0, 0);
                     float width = length(TransformObjectToWorldDir(float3(1, 0, 0), false));
                     float height = length(TransformObjectToWorldDir(float3(0, 1, 0), false));
-                    worldPosition = center + right * (input.positionOS.x * width);
-                    worldPosition.y += input.positionOS.y * height;
+                    worldPosition = center + right * (localPosition.x * width);
+                    worldPosition.y += localPosition.y * height;
                 }
 
                 Varyings output;
@@ -67,7 +74,18 @@ Shader "Grid Farm/Korean Sign"
 
             half4 Frag(Varyings input) : SV_Target
             {
-                return SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv) * _Tint;
+                half4 lettering = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv);
+                if (_GlyphAtlas < 0.5)
+                    return lettering * _Tint;
+
+                float2 texel = _GlyphTexelSize.xy * 1.2;
+                half fill = lettering.a;
+                half edge = max(fill, SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv + float2(texel.x, 0)).a);
+                edge = max(edge, SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv - float2(texel.x, 0)).a);
+                edge = max(edge, SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv + float2(0, texel.y)).a);
+                edge = max(edge, SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv - float2(0, texel.y)).a);
+                half3 color = lerp(half3(0.07, 0.10, 0.08), _Tint.rgb, fill / max(edge, 0.001));
+                return half4(color, edge * _Tint.a);
             }
             ENDHLSL
         }

@@ -338,7 +338,7 @@ namespace GridFarm
             remainingValue.text = $"{farm.RemainingCells:N0} / {farm.TotalCells:N0}";
             walletValue.text = $"{farm.Money:N0} G";
             bagValue.text = $"{farm.BagCount:N0} / {farm.BagCapacity:N0}";
-            toolValue.text = farm.IsDriving ? "수확 차량 운전 중" : $"{farm.ToolName}  +{farm.ToolLevel}";
+            toolValue.text = farm.IsDriving ? "수확 차량 운전 중" : farm.ToolName;
             resetValue.text = ResetStatus();
             drivingValue.text = farm.DrivingStatus;
             SetBar(cropProgress, farm.RemainingCells, farm.TotalCells);
@@ -355,7 +355,7 @@ namespace GridFarm
             stationStatus.text = StationStatus(station.kind);
             stationFooter.text = station.kind == FarmStationKind.Sale || station.kind == FarmStationKind.Craft
                 ? $"가방  ·  {farm.GetInventorySummary()}"
-                : $"{farm.Money:N0} G  ·  가방 {farm.BagCount:N0}/{farm.BagCapacity:N0}  ·  개방 농지 {farm.OwnedPlots:N0}곳";
+                : $"{farm.Money:N0} G  ·  가방 {farm.BagCount:N0}/{farm.BagCapacity:N0}  ·  농지 {farm.FieldWidth}×{farm.FieldDepth}";
 
             IReadOnlyList<FarmOption> options = farm.GetOptions(station.kind);
             int count = options?.Count ?? 0;
@@ -421,10 +421,9 @@ namespace GridFarm
             return kind switch
             {
                 FarmStationKind.Reset => $"남은 작물 {farm.RemainingCells:N0}/{farm.TotalCells:N0}  ·  {ResetStatus()}",
-                FarmStationKind.Sale => $"판매 적재함  ·  손수확 {farm.HandStock:N0}개   차량 {farm.VehicleStock:N0}개",
-                FarmStationKind.Upgrade => $"장착 장비  ·  {farm.ToolName} +{farm.ToolLevel}",
-                FarmStationKind.Craft => $"장착 장비  ·  {farm.ToolName} +{farm.ToolLevel}",
-                FarmStationKind.Expansion => $"개방 농지 {farm.OwnedPlots:N0}곳  ·  재배 중인 작물 {farm.TotalCells:N0}칸",
+                FarmStationKind.Sale => $"자동 적재 원에 서면 작물이 옮겨집니다.  ·  손수확 {farm.HandStock:N0}개  ·  차량 {farm.VehicleStock:N0}개",
+                FarmStationKind.Craft => $"장착 장비  ·  {farm.ToolName}",
+                FarmStationKind.Expansion => $"{farm.FieldWidth}×{farm.FieldDepth}  ·  확장 {farm.FieldLevel}단계  ·  전체 {farm.TotalCells:N0}칸",
                 FarmStationKind.Workers => farm.AutoResetUnlocked
                     ? $"자동 재생  ·  {(farm.AutoResetEnabled ? "사용 중" : "사용 안 함")}" : "주민을 고용해 수확과 판매를 맡길 수 있습니다.",
                 FarmStationKind.Unload => $"차량 적재함 {farm.VehicleStock:N0}개",

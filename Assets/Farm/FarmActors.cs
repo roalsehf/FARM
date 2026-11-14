@@ -7,21 +7,22 @@ namespace GridFarm
 {
     public sealed partial class FarmActors : MonoBehaviour
     {
-        private const int CurrentLayoutVersion = 1;
+        private const int CurrentLayoutVersion = 2;
 
-        [Header("Workers")]
+        [Header("주민 배치")]
         public GameObject workerPrefab;
         public GameObject[] workerVariants = Array.Empty<GameObject>();
         public Transform workerSpawn;
         public Transform workerDepot;
         public NavMeshSurface navigation;
 
-        [Header("Vehicle Yard")]
+        [Header("농기계 출고·하역 위치")]
         public GameObject tractorPrefab;
         public GameObject harvesterPrefab;
         public Transform tractorSpawn;
         public Transform harvesterSpawn;
         public Transform unloadZone;
+        [Tooltip("차량 하역 구역의 가로·세로 반경(m)입니다.")]
         public Vector2 unloadHalfSize = new Vector2(3.4f, 3.1f);
 
         private readonly List<Worker> workers = new List<Worker>();
@@ -31,7 +32,7 @@ namespace GridFarm
         public bool IsDriving => driven != null;
         public bool HasHarvestVehicle => vehicles.Count > 0;
         public string DrivingStatus => driven == null ? string.Empty :
-            $"{driven.Settings.label} +{driven.State.level}   {Mathf.Abs(driven.Speed) * 3.6f:0} km/h   " +
+            $"{driven.Settings.label}   {Mathf.Abs(driven.Speed) * 3.6f:0} km/h   " +
             $"적재 {driven.State.stock.Count}/{driven.State.stock.Capacity}";
 
         public void Tick(FarmGame game, float deltaTime, Vector2 move, Vector2 look)
@@ -175,7 +176,6 @@ namespace GridFarm
         private class PositionedActorState
         {
             public int id;
-            public int level;
             public Vector3 position;
             public float yaw;
             public FarmStock stock;

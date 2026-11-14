@@ -64,6 +64,7 @@ namespace GridFarm
             renderer.receiveShadows = false;
             renderer.lightProbeUsage = LightProbeUsage.Off;
             renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            lettering.gameObject.AddComponent<FarmSignLabel>().ConfigureFromBaked(label);
         }
 
         private Texture2D GetKoreanSignTexture(string label)

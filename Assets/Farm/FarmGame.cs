@@ -9,22 +9,39 @@ namespace GridFarm
     [DisallowMultipleComponent]
     public sealed partial class FarmGame : MonoBehaviour
     {
-        [Header("Scene")]
+        [Header("씬 연결")]
         public Transform player;
         public Camera playerCamera;
         public Transform heldTool;
-        public FarmPlot[] plots;
-        public FarmCrop[] crops;
         public FarmStation[] stations;
         public InputActionAsset playerActions;
 
-        [Header("Rules")]
+        [Header("농지 · 작물 · 농기구")]
+        [InspectorName("농지 크기와 확장 비용")] public FarmPlot[] plots;
+        [InspectorName("작물 가격과 해금 조건")] public FarmCrop[] crops;
+        [InspectorName("농기구 성능과 제작 조건")] public EquipmentConfig[] equipment = EquipmentConfig.Defaults();
+
+        [Header("운영 규칙")]
+        [InspectorName("가방 용량")]
         [Min(1)] public int bagCapacity = 160;
+        [InspectorName("손수확 적재함 용량"), Min(0), Tooltip("0이면 용량 제한이 없습니다.")]
+        public int handDepotCapacity;
+        [InspectorName("차량 하역 적재함 용량"), Min(0), Tooltip("0이면 용량 제한이 없습니다.")]
+        public int vehicleDepotCapacity;
+        [InspectorName("시작 자금")]
         [Min(0)] public int startingMoney;
+        [InspectorName("재생 대기 시간 (초)")]
         [Min(0)] public float resetCooldownSeconds = 60;
+        [InspectorName("자동 재생 구매 비용"), Min(0)] public int autoResetCost = 650;
+        [InspectorName("자동 재생 필요 확장 단계"), Min(0)] public int autoResetFieldLevel = 2;
+        [InspectorName("자동 재생 연출 대기 (초)"), Min(0)] public float autoResetDelaySeconds;
+        [InspectorName("자동 저장 간격 (초)"), Min(1)] public float autosaveInterval = 8f;
+
+        [Header("플레이어 조작")]
         [Min(1)] public float walkSpeed = 4.9f, runSpeed = 7.1f;
         [Min(.01f)] public float mouseSensitivity = .125f;
-        public EquipmentConfig[] equipment = EquipmentConfig.Defaults();
+        [InspectorName("도구 휘두르기 길이 (초)"), Min(.08f)] public float swingDuration = .34f;
+        [InspectorName("도구가 타격하는 지점"), Range(.05f, .95f)] public float swingHitPoint = .35f;
 
         public FarmStation ActiveStation { get; private set; }
         public FarmStation FocusStation { get; private set; }
@@ -36,8 +53,10 @@ namespace GridFarm
         public int BagCapacity => bagCapacity;
         public int HandStock => handDepot.Count;
         public int VehicleStock => vehicleDepot.Count;
-        public int OwnedPlots { get; private set; }
-        public int ToolLevel => levels?[equippedTool] ?? 0;
+        public int OwnedPlots => Field == null ? 0 : 1;
+        public int FieldLevel { get; private set; }
+        public int FieldWidth => FieldLevel > 0 ? Field.expansions[FieldLevel - 1].width : Field?.width ?? 0;
+        public int FieldDepth => FieldLevel > 0 ? Field.expansions[FieldLevel - 1].depth : Field?.depth ?? 0;
         public string ToolName => equipment[equippedTool].displayName;
         public string Notice { get; private set; }
         public float NoticeUntil { get; private set; }
@@ -62,15 +81,17 @@ namespace GridFarm
         FarmEffects effects;
         CharacterController controller;
         FarmStock bag;
-        bool[] unlocked;
-        string[] planted;
-        string[] pendingCrop;
-        int[] levels;
+        FarmPlot Field => plots != null && plots.Length > 0 ? plots[0] : null;
+        int MaxFieldLevel => Field?.expansions?.Length ?? 0;
+        Transform generatedCrops;
+        string planted, pendingCrop;
+        bool[] ownedTools;
         int equippedTool;
         Vector3 spawnPosition, toolRestPosition;
         Quaternion spawnRotation, toolRestRotation;
         float pitch, fallVelocity, attackTimer, inputDelay, nextAutoSave;
         float swingRemaining;
+        float autoResetWait;
         bool pendingHit, dirty, reloading, initialized;
         HarvestLevelStats swingStats;
         InputActionAsset activeInput;
@@ -78,7 +99,7 @@ namespace GridFarm
 
         void Awake()
         {
-            if (player == null || playerCamera == null || plots == null || plots.Length == 0 ||
+            if (player == null || playerCamera == null || Field?.origin == null ||
                 crops == null || crops.Length == 0)
             {
                 Debug.LogError("FarmGame requires a player, camera, crops and at least one plot.", this);
@@ -99,41 +120,37 @@ namespace GridFarm
 
             foreach (var crop in crops)
                 cropById.Add(crop.id, crop);
-            if (equipment == null || equipment.Length == 0)
-                equipment = EquipmentConfig.Defaults();
+            PrepareEquipment();
 
             bag = new FarmStock(bagCapacity);
-            unlocked = new bool[plots.Length];
-            planted = new string[plots.Length];
-            pendingCrop = new string[plots.Length];
-            levels = new int[equipment.Length];
-            Array.Fill(levels, -1);
-            levels[0] = 0;
+            handDepot.capacity = handDepotCapacity;
+            vehicleDepot.capacity = vehicleDepotCapacity;
+            planted = IsKnownCrop(Field.cropId) ? Field.cropId : crops[0].id;
+            ownedTools = new bool[equipment.Length];
+            ownedTools[0] = true;
             Money = startingMoney;
-            for (int i = 0; i < plots.Length; i++)
-            {
-                unlocked[i] = i == 0 || plots[i].cost == 0;
-                planted[i] = plots[i].cropId;
-            }
-
             var save = ReadSave();
-            ApplySave(save);
-            for (int i = 0; i < plots.Length; i++)
-            {
-                if (unlocked[i])
-                    OwnedPlots++;
-                SetPlotAvailability(plots[i], unlocked[i]);
-            }
-            BuildCells();
+            var savedField = ApplySave(save);
+            SetFieldGround();
+            AddFieldCells(0, 0);
+            RestoreHarvestedCells(savedField);
             if (actors != null)
                 actors.ImportState(this, save?.actors);
             ConfigureInput();
             SyncPitch();
-            nextAutoSave = Time.unscaledTime + 8f;
+            nextAutoSave = Time.unscaledTime + Mathf.Max(1f, autosaveInterval);
             initialized = true;
             SetCursor(true);
             if (save == null)
                 Notify("들녘 농장에 오신 것을 환영합니다");
+        }
+
+        public void PrepareEquipment()
+        {
+            if (equipment == null || equipment.Length == 0)
+                equipment = EquipmentConfig.Defaults();
+            foreach (var tool in equipment)
+                tool.MigrateLegacyStats();
         }
 
         void ConfigureInput()
@@ -175,7 +192,15 @@ namespace GridFarm
             if (ResetRemaining > 0)
                 ResetRemaining = Mathf.Max(0, ResetRemaining - dt);
             if (AutoResetEnabled && CanReset)
-                ResetFarm();
+            {
+                autoResetWait += dt;
+                if (autoResetWait >= autoResetDelaySeconds)
+                    ResetFarm();
+            }
+            else
+            {
+                autoResetWait = 0;
+            }
 
             bool panelOpen = ActiveStation != null;
             Vector2 move = panelOpen ? Vector2.zero : moveAction?.ReadValue<Vector2>() ?? ReadMove(keyboard);
@@ -339,8 +364,8 @@ namespace GridFarm
         {
             attackTimer = Mathf.Max(0, attackTimer - dt);
             inputDelay = Mathf.Max(0, inputDelay - dt);
-            const float duration = .34f;
-            const float hitTime = .22f;
+            float duration = Mathf.Max(.08f, swingDuration);
+            float hitTime = duration * (1 - swingHitPoint);
             if (swingRemaining > 0)
             {
                 swingRemaining = Mathf.Max(0, swingRemaining - dt);
@@ -359,7 +384,7 @@ namespace GridFarm
 
             if (!attack || attackTimer > 0 || inputDelay > 0 || pendingHit || Cursor.lockState != CursorLockMode.Locked)
                 return;
-            swingStats = equipment[equippedTool].GetStats(ToolLevel);
+            swingStats = equipment[equippedTool].stats;
             attackTimer = Mathf.Max(.08f, swingStats.attackCooldown);
             swingRemaining = duration;
             pendingHit = true;
@@ -387,7 +412,7 @@ namespace GridFarm
                 Vector3 offset = cell.Position - origin;
                 if (Mathf.Abs(offset.y) > 1.8f)
                     continue;
-                float size = plots[cell.PlotIndex].cellSize;
+                float size = Field.cellSize;
                 float depth = Vector3.Dot(offset, forward);
                 if (depth < -.02f || depth > Mathf.Min(stats.reachMeters, stats.depthCells * size + .42f))
                     continue;

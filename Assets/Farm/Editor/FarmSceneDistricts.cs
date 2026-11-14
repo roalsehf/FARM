@@ -12,12 +12,11 @@ namespace GridFarm
         private void CreateServiceHub(Transform parent)
         {
             CreateFacility(parent, FarmStationKind.Craft, "장비제작소", "Building_Barn_Medium_01", -25, 6.4f, ink);
-            CreateFacility(parent, FarmStationKind.Upgrade, "장비강화소", "Building_Cottage_01", -17, 5.9f, rust);
             CreateFacility(parent, FarmStationKind.Sale, "작물판매소", "Building_Shed_01", -9, 5.9f, teal);
             CreateFacility(parent, FarmStationKind.Workers, "주민관리소", "Building_Farm_House_01", -1, 6.2f, ink);
             CreateFacility(parent, FarmStationKind.Expansion, "농지확장소", "Building_Cottage_02", 7, 5.9f, teal);
 
-            Transform entry = At(parent, "들녘 농장 입구", -4.4f, 0, -24.4f);
+            Transform entry = At(parent, "들녘 농장 입구", -5.45f, 0, -34.4f);
             LocalBox(entry, "기둥", new Vector3(-1.04f, 1.05f, 0), new Vector3(.16f, 2.1f, .18f), timber);
             LocalBox(entry, "기둥", new Vector3(1.04f, 1.05f, 0), new Vector3(.16f, 2.1f, .18f), timber);
             LocalBox(entry, "간판", new Vector3(0, 1.98f, 0), new Vector3(3.05f, .73f, .19f), ink);
@@ -26,7 +25,7 @@ namespace GridFarm
 
             Transform reset = At(parent, "농장재생 구역", 0, 0, 0);
             Station(reset, FarmStationKind.Reset, "농장재생", 3, -21, 0, teal);
-            FloatingStationLabel(reset, "농장재생", 3.9f, 3.1f, -21.0f, teal.color, .62f);
+            FloatingStationLabel(reset, "농장재생", 3.9f, 2.9f, -21.0f, teal.color, .58f);
             SmallSign(parent, "농지 진입로 →", 12.9f, -9.0f, 0, teal, .21f, "농지 진입로");
             FloatingStationLabel(parent, "농지 진입로", 21.9f, 3.9f, -3.0f, teal.color, .76f);
         }
@@ -78,55 +77,58 @@ namespace GridFarm
 
         private void CreateFields(Transform parent)
         {
-            // The original four identifiers and grid dimensions remain stable for existing saves.
-            CreatePlot(parent, "wheat_field", "시작 밀밭", "wheat", 0, 10, 0, honey);
-            CreatePlot(parent, "carrot_field", "제1 확장 농지", "carrot", 17, 10, 160, rust);
-            CreatePlot(parent, "cabbage_field", "제2 확장 농지", "cabbage", 34, 10, 420, teal);
-            CreatePlot(parent, "corn_field", "제3 확장 농지", "corn", 51, 10, 820, ink);
-            CreatePlot(parent, "north_field_04", "제4 확장 농지", "cabbage", 68, 16, 1450, teal);
-            CreatePlot(parent, "north_field_05", "제5 확장 농지", "corn", 92, 20, 2450, rust);
+            const int starterSize = 6;
+            const string title = "시작 밀밭";
+            Transform root = At(parent, title, 0, 0, 0);
+            Transform origin = At(root, "첫 재배 칸", FirstCellX, 0, 0);
+            GameObject starterGround = CreateFieldGround(root, starterSize);
+            Transform initialVisuals = At(root, "시작 밀 36칸", 0, 0, 0);
+
+            plots.Add(new FarmPlot
+            {
+                id = "wheat_field", title = title, cropId = "wheat", origin = origin,
+                width = starterSize, depth = starterSize, cellSize = 1,
+                cultivatedGround = starterGround, initialVisuals = initialVisuals,
+                expansions = new[]
+                {
+                    CreateFieldExpansion(root, 8, 95),
+                    CreateFieldExpansion(root, 10, 180),
+                    CreateFieldExpansion(root, 12, 350),
+                    CreateFieldExpansion(root, 16, 700),
+                    CreateFieldExpansion(root, 20, 1250)
+                }
+            });
+
+            const float drivewayCenter = (starterSize - 1) * .5f;
+            Lane(root, "wheat_field driveway", 6.8f, .034f,
+                P(FieldRoadX - .55f, drivewayCenter), P(FirstCellX - .45f, drivewayCenter));
+            SmallSign(root, title, FirstCellX - 2.3f, drivewayCenter - 3.9f, -90, honey, .16f);
+
+            for (int row = 0; row < starterSize; row++)
+            for (int column = 0; column < starterSize; column++)
+                Place(initialVisuals, Environment, "Env_Plant_Maze", FirstCellX + column, row,
+                    Range(-9f, 9f), Range(.75f, .91f), y: .058f);
         }
 
-        private void CreatePlot(Transform parent, string id, string title, string cropId, float z,
-            int size, int cost, Material accent)
+        private FarmPlotExpansion CreateFieldExpansion(Transform parent, int size, int cost)
         {
-            float x = FirstCellX;
-            float halfGrid = (size - 1) * .5f;
-            float middleZ = z + halfGrid;
-            Transform root = At(parent, title, 0, 0, 0);
-            Transform origin = At(root, "첫 재배 칸", x, 0, z);
-            var plot = new FarmPlot
+            GameObject ground = CreateFieldGround(parent, size);
+            ground.SetActive(false);
+            return new FarmPlotExpansion
             {
-                id = id, title = title, cropId = cropId, origin = origin,
-                width = size, depth = size, cellSize = 1, cost = cost
+                width = size, depth = size, cost = cost, ground = ground
             };
-            plots.Add(plot);
+        }
 
-            Lane(root, id + " access", 8.6f, .034f, P(FieldRoadX - .55f, middleZ), P(x - .23f, middleZ));
-            SmallSign(root, title, x - 2.3f, middleZ - 4.85f, -90, accent, .16f);
-
-            Transform cultivated = At(root, "재배지 바닥", 0, 0, 0);
-            plot.cultivatedGround = cultivated.gameObject;
-            PavedArea(cultivated, "경작지 테두리", x + halfGrid, middleZ, size + .17f, size + .17f, .041f, soil);
+        private GameObject CreateFieldGround(Transform parent, int size)
+        {
+            float halfGrid = (size - 1) * .5f;
+            Transform ground = At(parent, $"재배지 바닥 {size}×{size}", 0, 0, 0);
+            PavedArea(ground, "경작지 테두리", FirstCellX + halfGrid, halfGrid,
+                size + .17f, size + .17f, .041f, soil);
             for (int column = 0; column < size; column++)
-                PavedArea(cultivated, "고랑", x + column, middleZ, .62f, size - .19f, .050f, soilDark);
-
-            if (cost > 0)
-            {
-                Transform reserved = At(root, "미구매 안내", 0, 0, 0);
-                plot.lockedMarker = reserved.gameObject;
-                SmallSign(reserved, "구매 전", x - 2.3f, middleZ + 4.85f, -90, ink, .15f);
-                PavedArea(reserved, "예정지", x + halfGrid, middleZ, size + .12f, size + .12f, .013f, turfLight);
-                cultivated.gameObject.SetActive(false);
-                return;
-            }
-
-            Transform initialVisuals = At(root, "시작 밀 100칸", 0, 0, 0);
-            plot.initialVisuals = initialVisuals;
-            for (int row = 0; row < size; row++)
-            for (int column = 0; column < size; column++)
-                Place(initialVisuals, Environment, "Env_Plant_Maze", x + column, z + row,
-                    Range(-9f, 9f), Range(.75f, .91f), y: .058f);
+                PavedArea(ground, "고랑", FirstCellX + column, halfGrid, .62f, size - .19f, .050f, soilDark);
+            return ground.gameObject;
         }
 
         private void PavedArea(Transform parent, string name, float x, float z, float width, float depth,

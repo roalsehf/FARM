@@ -14,13 +14,11 @@ namespace GridFarm
             Lane(roads, "Entry road", 9.2f, .024f, P(0, -36), P(0, -23), P(0, HubRoadZ));
             Lane(roads, "Service avenue", 9.4f, .027f, P(-36, HubRoadZ), P(-24, HubRoadZ),
                 P(-12, HubRoadZ), P(0, HubRoadZ), P(12, HubRoadZ), P(17, HubRoadZ));
-            Lane(roads, "Farm expansion road", 9.4f, .031f, P(12, HubRoadZ), P(17, HubRoadZ),
-                P(FieldRoadX, -6.7f), P(FieldRoadX, 4), P(FieldRoadX, 22),
-                P(FieldRoadX, 42), P(FieldRoadX, 62), P(FieldRoadX, 82),
-                P(FieldRoadX, 104), P(FieldRoadX, 118));
+            Lane(roads, "Farm approach", 9.4f, .031f, P(12, HubRoadZ), P(17, HubRoadZ),
+                P(FieldRoadX, -6.7f), P(FieldRoadX, 4), P(FieldRoadX, 12.5f));
             Lane(roads, "Unload access", 8.9f, .033f, P(-24, -24.3f), P(-24, HubRoadZ));
             PavedArea(roads, "출고장 연결로", 27, -15.9f, 18.7f, 8.4f, .026f, road);
-            PavedArea(roads, "북쪽 회차 공간", FieldRoadX, 117.7f, 15.2f, 9.2f, .029f, road);
+            PavedArea(roads, "농지 회차 공간", FieldRoadX, 12.5f, 15.2f, 9.2f, .029f, road);
 
             Transform bounds = At(land, "플레이 구역 경계", 0, 0, 0);
             InvisibleWall(bounds, "서쪽", -45.8f, 45, .5f, 166);
