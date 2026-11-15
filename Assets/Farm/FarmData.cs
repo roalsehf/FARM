@@ -21,6 +21,7 @@ namespace GridFarm
     {
         [InspectorName("가로 칸 수"), Min(1)] public int width;
         [InspectorName("세로 칸 수"), Min(1)] public int depth;
+        [InspectorName("시작 가로 칸 좌표")] public int firstColumn;
         [InspectorName("확장 비용"), Min(0)] public int cost;
         public GameObject ground;
     }
@@ -80,10 +81,10 @@ namespace GridFarm
         public static EquipmentConfig[] Defaults() => new[]
         {
             Make("sickle_01", "낡은 낫", 0, "wheat", 0, new(1, 1, 1, 1, .80f, 1.6f)),
-            Make("sickle_02", "개량 낫", 135, "wheat", 12, new(1, 3, 3, 1, .65f, 2.9f)),
-            Make("sickle_03", "대형 낫", 310, "carrot", 15, new(3, 3, 5, 2, .80f, 3f)),
-            Make("mower_01", "예초기", 540, "cabbage", 20, new(5, 3, 10, 2, .35f, 3.2f)),
-            Make("harvester_01", "수확 기계", 900, "corn", 30, new(5, 5, 20, 3, .25f, 4.7f))
+            Make("sickle_02", "개량 낫", 135, "wheat", 12, new(2, 2, 4, 1, .65f, 2.9f)),
+            Make("sickle_03", "대형 낫", 310, "carrot", 15, new(3, 3, 9, 2, .80f, 3f)),
+            Make("mower_01", "예초기", 540, "cabbage", 20, new(4, 4, 16, 2, .35f, 4f)),
+            Make("harvester_01", "수확 기계", 900, "corn", 30, new(5, 5, 25, 3, .25f, 5f))
         };
 
         static EquipmentConfig Make(string id, string title, int cost, string crop, int count,
@@ -101,6 +102,7 @@ namespace GridFarm
         public Vector3 Position;
         public string CropId;
         internal GameObject Visual;
+        internal Matrix4x4 Transform;
     }
 
     public sealed class FarmOption
@@ -188,6 +190,12 @@ namespace GridFarm
         }
 
         public void Clear() => items.Clear();
+
+        internal void SetCapacity(int newCapacity)
+        {
+            capacity = newCapacity;
+            items ??= new List<FarmItem>();
+        }
 
         internal void Restore(FarmStock source, Predicate<string> knownCrop)
         {

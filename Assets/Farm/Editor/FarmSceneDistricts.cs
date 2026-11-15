@@ -77,12 +77,12 @@ namespace GridFarm
 
         private void CreateFields(Transform parent)
         {
-            const int starterSize = 6;
+            const int starterSize = 10;
             const string title = "시작 밀밭";
             Transform root = At(parent, title, 0, 0, 0);
             Transform origin = At(root, "첫 재배 칸", FirstCellX, 0, 0);
-            GameObject starterGround = CreateFieldGround(root, starterSize);
-            Transform initialVisuals = At(root, "시작 밀 36칸", 0, 0, 0);
+            GameObject starterGround = CreateFieldGround(root, starterSize, starterSize);
+            Transform initialVisuals = At(root, $"시작 밀 {starterSize * starterSize}칸", 0, 0, 0);
 
             plots.Add(new FarmPlot
             {
@@ -91,11 +91,13 @@ namespace GridFarm
                 cultivatedGround = starterGround, initialVisuals = initialVisuals,
                 expansions = new[]
                 {
-                    CreateFieldExpansion(root, 8, 95),
-                    CreateFieldExpansion(root, 10, 180),
-                    CreateFieldExpansion(root, 12, 350),
-                    CreateFieldExpansion(root, 16, 700),
-                    CreateFieldExpansion(root, 20, 1250)
+                    CreateFieldExpansion(root, 10, 20, 95),
+                    CreateFieldExpansion(root, 20, 20, 180),
+                    CreateFieldExpansion(root, 20, 40, 350),
+                    CreateFieldExpansion(root, 40, 40, 700, -16),
+                    CreateFieldExpansion(root, 40, 80, 1250, -16),
+                    CreateFieldExpansion(root, 80, 80, 2400, -49),
+                    CreateFieldExpansion(root, 106, 121, 4800, -74)
                 }
             });
 
@@ -110,24 +112,25 @@ namespace GridFarm
                     Range(-9f, 9f), Range(.75f, .91f), y: .058f);
         }
 
-        private FarmPlotExpansion CreateFieldExpansion(Transform parent, int size, int cost)
+        private FarmPlotExpansion CreateFieldExpansion(Transform parent, int width, int depth, int cost, int firstColumn = 0)
         {
-            GameObject ground = CreateFieldGround(parent, size);
+            GameObject ground = CreateFieldGround(parent, width, depth, firstColumn);
             ground.SetActive(false);
             return new FarmPlotExpansion
             {
-                width = size, depth = size, cost = cost, ground = ground
+                width = width, depth = depth, firstColumn = firstColumn, cost = cost, ground = ground
             };
         }
 
-        private GameObject CreateFieldGround(Transform parent, int size)
+        private GameObject CreateFieldGround(Transform parent, int width, int depth, int firstColumn = 0)
         {
-            float halfGrid = (size - 1) * .5f;
-            Transform ground = At(parent, $"재배지 바닥 {size}×{size}", 0, 0, 0);
-            PavedArea(ground, "경작지 테두리", FirstCellX + halfGrid, halfGrid,
-                size + .17f, size + .17f, .041f, soil);
-            for (int column = 0; column < size; column++)
-                PavedArea(ground, "고랑", FirstCellX + column, halfGrid, .62f, size - .19f, .050f, soilDark);
+            float firstX = FirstCellX + firstColumn;
+            float centerZ = (depth - 1) * .5f;
+            Transform ground = At(parent, $"재배지 바닥 {width}×{depth}", 0, 0, 0);
+            PavedArea(ground, "경작지 테두리", firstX + (width - 1) * .5f, centerZ,
+                width + .17f, depth + .17f, .041f, soil);
+            for (int column = 0; column < width; column++)
+                PavedArea(ground, "고랑", firstX + column, centerZ, .62f, depth - .19f, .050f, soilDark);
             return ground.gameObject;
         }
 

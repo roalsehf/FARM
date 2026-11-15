@@ -248,10 +248,12 @@ namespace GridFarm
                 marker.position = new Vector3(position.x, height, position.z);
         }
 
-        static void AddDepositZone(FarmGame farm)
+        internal static void AddDepositZone(FarmGame farm)
         {
             var sale = Station(farm, FarmStationKind.Sale).transform;
             var group = sale.parent;
+            if (group.GetComponentInChildren<FarmDepositZone>(true) != null)
+                return;
             var pad = group.Find("보행 접근로");
             if (pad == null)
                 throw new InvalidOperationException("The hand-sale approach pad is missing.");
@@ -272,6 +274,7 @@ namespace GridFarm
             zone.intake = intake;
             zone.markerShader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/Farm/FarmDepositZone.shader");
             zone.radius = 1.35f;
+            FarmScenePresentation.InstallRing(zone);
         }
 
         static void InstallEditableSigns(GameObject[] roots)

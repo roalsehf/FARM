@@ -65,14 +65,18 @@ namespace GridFarm
             scene.name = "FarmScene";
             CreatePalette();
             CreateLighting();
-            CreateGround(Root("01 지면·도로"));
+            Transform land = Root("01 지면·도로");
+            CreateGround(land);
+            var ground = land.Find("공용 지면").GetComponent<Collider>().bounds;
+            FarmScenePresentation.PlantBoundaryTrees(land, ground);
+            FarmScenePresentation.PlaceClouds(land, ground);
             CreateServiceHub(Root("02 입구·핵심 시설"));
             CreateVehicleFacilities(Root("03 농기계 출고·하역"));
             CreateFields(Root("04 농지·순차 확장"));
 
             Transform systems = Root("05 게임 시스템");
             FarmGame farm = systems.gameObject.AddComponent<FarmGame>();
-            systems.gameObject.AddComponent<FarmUI>();
+            FarmScenePresentation.InstallUi(systems.gameObject.AddComponent<FarmUI>());
             FarmActors actors = systems.gameObject.AddComponent<FarmActors>();
             SetUpActors(actors, systems);
             CreatePlayer(farm);
@@ -86,6 +90,7 @@ namespace GridFarm
                 Crop("corn", "옥수수", 12, 3, "Env_Plant_Corn_Mature", 1.07f)
             };
 
+            FarmAuthoredSceneSetup.AddDepositZone(farm);
             AssetDatabase.SaveAssets();
             if (!EditorSceneManager.SaveScene(scene, ScenePath))
                 throw new InvalidOperationException($"Could not save {ScenePath}");

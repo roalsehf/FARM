@@ -9,6 +9,7 @@ namespace GridFarm
     public sealed partial class FarmActors
     {
         private const int WorkerLimit = 3;
+        private const float WorkerScale = 1f / 1.5f;
         private static readonly string[] WorkerNames = { "민수", "지은", "다현" };
         private static readonly int WalkSpeed = Animator.StringToHash("Speed_f");
         private static readonly int Grounded = Animator.StringToHash("Grounded");
@@ -18,7 +19,7 @@ namespace GridFarm
         private int workerHireBasePrice = 225;
         [SerializeField, Min(0), Tooltip("이미 고용한 주민 한 명당 추가되는 비용(G)입니다.")]
         private int workerHirePriceIncrement = 180;
-        [SerializeField] private WorkerSettings workerSettings = new WorkerSettings(2.5f, .9f, 1, 1, 20);
+        [SerializeField] private WorkerSettings workerSettings = new WorkerSettings(2.5f, .9f, 1, 1, 80);
 
         private int WorkerHirePrice(int hiredCount) => workerHireBasePrice + hiredCount * workerHirePriceIncrement;
 
@@ -121,6 +122,7 @@ namespace GridFarm
             if (variant >= 0 && variant < workerVariants.Length && workerVariants[variant] != null)
                 prefab = workerVariants[variant];
             var visual = Instantiate(prefab, body).transform;
+            visual.localScale *= WorkerScale;
             var animator = visual.GetComponentInChildren<Animator>();
             if (animator != null && animator.runtimeAnimatorController != null)
             {
@@ -129,8 +131,8 @@ namespace GridFarm
             }
 
             var agent = body.gameObject.AddComponent<NavMeshAgent>();
-            agent.radius = 0.26f;
-            agent.height = 1.7f;
+            agent.radius = 0.26f * WorkerScale;
+            agent.height = 1.7f * WorkerScale;
             agent.angularSpeed = 600f;
             agent.acceleration = 10f;
             agent.stoppingDistance = 0.28f;
@@ -139,7 +141,7 @@ namespace GridFarm
                 agent.agentTypeID = navigation.agentTypeID;
 
             state.stock ??= new FarmStock();
-            state.stock.capacity = workerSettings.Capacity;
+            state.stock.SetCapacity(workerSettings.Capacity);
             agent.speed = workerSettings.moveSpeed;
             workers.Add(new Worker(state, body, visual, agent, animator));
         }

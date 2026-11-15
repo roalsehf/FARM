@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
@@ -23,44 +24,53 @@ namespace GridFarm
         private static readonly Color CardShadow = new Color(0.06f, 0.13f, 0.10f, 0.26f);
 
         private FarmGame farm;
+        [SerializeField] private RectTransform optionTemplate;
+        [SerializeField] private Button closeButton, resumeButton, saveButton, loadButton, quitButton;
+        [SerializeField, Min(0)] private float rowGap = 9f;
+        [SerializeField] private Color disabledOptionText = new(0.36f, 0.42f, 0.38f);
+        [SerializeField] private Color disabledOptionFill = new(0.94f, 0.91f, 0.84f);
         private Font font;
         private Font ownedFont;
         private Sprite roundedSprite;
         private Texture2D roundedTexture;
-        private RectTransform screen;
-        private CanvasGroup hud;
-        private RectTransform crosshair;
-        private RectTransform prompt;
-        private Text promptLabel;
-        private Text controlsLabel;
-        private Text remainingValue;
-        private Text walletValue;
-        private Text bagValue;
-        private Text toolValue;
-        private Text resetValue;
-        private RectTransform drivingCard;
-        private Text drivingValue;
-        private RectTransform cropProgress;
-        private RectTransform bagProgress;
-        private CanvasGroup toast;
-        private Text toastLabel;
+        [SerializeField] private RectTransform screen;
+        [SerializeField] private CanvasGroup hud;
+        [SerializeField] private RectTransform crosshair;
+        [SerializeField] private RectTransform prompt;
+        [SerializeField] private Text promptLabel;
+        [SerializeField] private Text controlsLabel;
+        [SerializeField] private Text remainingValue;
+        [SerializeField] private Text walletValue;
+        [SerializeField] private Text bagValue;
+        [SerializeField] private Text toolValue;
+        [SerializeField] private Text resetValue;
+        [SerializeField] private RectTransform drivingCard;
+        [SerializeField] private Text drivingValue;
+        [SerializeField] private RectTransform cropProgress;
+        [SerializeField] private RectTransform bagProgress;
+        [SerializeField] private CanvasGroup toast;
+        [SerializeField] private Text toastLabel;
 
-        private RectTransform stationOverlay;
+        [SerializeField] private RectTransform stationOverlay;
         private RectTransform stationCard;
-        private Text stationTitle;
-        private Text stationStatus;
-        private Text stationFooter;
-        private Image stationAccent;
-        private ScrollRect stationScroll;
-        private RectTransform stationScrollbar;
-        private RectTransform stationOptions;
+        [SerializeField] private Text stationTitle;
+        [SerializeField] private Text stationStatus;
+        [SerializeField] private Text stationFooter;
+        [SerializeField] private Image stationAccent;
+        [SerializeField] private ScrollRect stationScroll;
+        [SerializeField] private RectTransform stationScrollbar;
+        [SerializeField] private RectTransform stationOptions;
         private FarmStation displayedStation;
         private readonly List<OptionRow> rows = new List<OptionRow>();
         private bool optionsDirty;
 
-        private RectTransform pauseOverlay;
+        [SerializeField] private RectTransform pauseOverlay;
         private RectTransform pauseCard;
-        private Text pauseStatus;
+        [SerializeField] private Text pauseStatus;
+        [SerializeField] private RectTransform bagOverlay;
+        [SerializeField] private Text bagSize, bagContents;
+        [SerializeField] private Button bagCloseButton;
+        private readonly StringBuilder bagText = new();
         private float nextRefresh;
 
         private sealed class OptionRow
@@ -72,6 +82,7 @@ namespace GridFarm
             public Button Button;
             public Image Fill;
             public FarmOption Option;
+            public Color EnabledText, EnabledFill;
         }
 
         private void Awake()
@@ -80,8 +91,63 @@ namespace GridFarm
             ownedFont = Font.CreateDynamicFontFromOSFont(
                 new[] { "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Arial" }, 18);
             font = ownedFont != null ? ownedFont : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            roundedSprite = CreatePanelSprite();
+            var fallbackFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (screen == null)
+            {
+                roundedSprite = CreatePanelSprite();
+                BuildCanvas();
+            }
+            else
+            {
+                if (bagOverlay == null)
+                {
+                    roundedSprite = CreatePanelSprite();
+                    BuildBagPanel();
+                }
+                foreach (Text label in screen.GetComponentsInChildren<Text>(true))
+                {
+                    if (label.font == null || label.font == fallbackFont)
+                        label.font = font;
+                }
+            }
 
+            closeButton.onClick.AddListener(farm.ClosePanel);
+            resumeButton.onClick.AddListener(farm.TogglePause);
+            saveButton.onClick.AddListener(farm.Save);
+            loadButton.onClick.AddListener(farm.Restart);
+            quitButton.onClick.AddListener(farm.Quit);
+            bagCloseButton.onClick.AddListener(farm.CloseBag);
+            EnsureEventSystem();
+        }
+
+#if UNITY_EDITOR
+        public void CreateEditableCanvas(Sprite panelSprite)
+        {
+            if (bagOverlay != null)
+                return;
+            farm = GetComponent<FarmGame>();
+            font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            roundedSprite = panelSprite;
+            if (screen == null)
+                BuildCanvas();
+            else
+                BuildBagPanel();
+            EnsureEventSystem();
+            roundedSprite = null;
+        }
+#endif
+
+        private void EnsureEventSystem()
+        {
+            if (FindAnyObjectByType<EventSystem>() == null)
+            {
+                var events = new GameObject("Farm UI Events", typeof(EventSystem), typeof(InputSystemUIInputModule));
+                events.transform.SetParent(transform, false);
+            }
+        }
+
+        private void BuildCanvas()
+        {
             screen = Node("Farm Canvas", transform);
             Canvas canvas = screen.gameObject.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
@@ -93,16 +159,12 @@ namespace GridFarm
             scaler.matchWidthOrHeight = 0.55f;
             screen.gameObject.AddComponent<GraphicRaycaster>();
 
-            if (EventSystem.current == null)
-            {
-                var events = new GameObject("Farm UI Events", typeof(EventSystem), typeof(InputSystemUIInputModule));
-                events.transform.SetParent(transform, false);
-            }
-
             BuildHud();
             BuildStationPanel();
             BuildPausePanel();
+            BuildBagPanel();
             BuildToast();
+            optionTemplate = BuildOptionTemplate();
         }
 
         private void OnDestroy()
@@ -120,18 +182,16 @@ namespace GridFarm
             FarmStation active = farm.ActiveStation;
             bool showStation = active != null && !farm.Paused;
             bool showPause = farm.Paused;
-            bool modal = showStation || showPause;
+            bool showBag = farm.BagOpen && !showPause;
+            bool modal = showStation || showPause || showBag;
 
             stationOverlay.gameObject.SetActive(showStation);
             pauseOverlay.gameObject.SetActive(showPause);
+            bool bagChanged = bagOverlay.gameObject.activeSelf != showBag;
+            bagOverlay.gameObject.SetActive(showBag);
             crosshair.gameObject.SetActive(!modal && !farm.IsDriving);
             drivingCard.gameObject.SetActive(farm.IsDriving && !modal);
             hud.alpha = modal ? 0.4f : 1f;
-
-            float availableWidth = Mathf.Max(300f, screen.rect.width - 36f);
-            float availableHeight = Mathf.Max(310f, screen.rect.height - 40f);
-            stationCard.sizeDelta = new Vector2(Mathf.Min(710f, availableWidth), Mathf.Min(648f, availableHeight));
-            pauseCard.sizeDelta = new Vector2(Mathf.Min(460f, availableWidth), Mathf.Min(462f, availableHeight));
 
             string focus = farm.FocusExtra;
             if (string.IsNullOrEmpty(focus) && farm.FocusStation != null)
@@ -157,13 +217,15 @@ namespace GridFarm
                 optionsDirty = true;
             }
 
-            if (Time.unscaledTime < nextRefresh && !optionsDirty)
+            if (Time.unscaledTime < nextRefresh && !optionsDirty && !bagChanged)
                 return;
 
             nextRefresh = Time.unscaledTime + 0.15f;
             UpdateHud();
             if (showStation)
                 UpdateStation(active, optionsDirty);
+            if (showBag)
+                UpdateBag();
             if (showPause)
                 pauseStatus.text = $"남은 작물 {farm.RemainingCells:N0}칸   ·   보유 자금 {farm.Money:N0} G";
             optionsDirty = false;
@@ -239,8 +301,8 @@ namespace GridFarm
             stationStatus = Label("", stationCard, 17, Muted);
             SpanTop(stationStatus.rectTransform, 80, 32, 28, 34);
 
-            Button close = ActionButton("Station Close", stationCard, "닫기", Paper, Ink, farm.ClosePanel);
-            Right(close, 24, 36, 68, 42);
+            closeButton = ActionButton("Station Close", stationCard, "닫기", Paper, Ink);
+            Right(closeButton, 24, 36, 68, 42);
             Image divider = Surface("Station Divider", stationCard, Paper, false);
             SpanTop(divider.rectTransform, 124, 28, 28, 1);
 
@@ -259,7 +321,7 @@ namespace GridFarm
             stationOptions.anchorMax = new Vector2(1, 1);
             stationOptions.pivot = new Vector2(0.5f, 1);
             stationOptions.anchoredPosition = Vector2.zero;
-            stationOptions.sizeDelta = Vector2.zero;
+            stationOptions.sizeDelta = new Vector2(0, 94f);
             stationScroll.viewport = view;
             stationScroll.content = stationOptions;
 
@@ -304,13 +366,11 @@ namespace GridFarm
             pauseStatus = Label("", pauseCard, 17, Muted);
             SpanTop(pauseStatus.rectTransform, 82, 34, 34, 36);
 
-            var actions = new[]
-            {
-                ActionButton("Resume", pauseCard, "계속하기", Forest, Ivory, farm.TogglePause),
-                ActionButton("Save", pauseCard, "농장 저장", Paper, Ink, farm.Save),
-                ActionButton("Load", pauseCard, "마지막 저장 불러오기", Paper, Ink, farm.Restart),
-                ActionButton("Quit", pauseCard, "게임 종료", Paper, Ink, farm.Quit)
-            };
+            resumeButton = ActionButton("Resume", pauseCard, "계속하기", Forest, Ivory);
+            saveButton = ActionButton("Save", pauseCard, "농장 저장", Paper, Ink);
+            loadButton = ActionButton("Load", pauseCard, "마지막 저장 불러오기", Paper, Ink);
+            quitButton = ActionButton("Quit", pauseCard, "게임 종료", Paper, Ink);
+            var actions = new[] { resumeButton, saveButton, loadButton, quitButton };
             for (int index = 0; index < actions.Length; index++)
                 SpanTop((RectTransform)actions[index].transform, 133 + index * 64, 32, 32, 52);
 
@@ -333,6 +393,41 @@ namespace GridFarm
             bar.gameObject.SetActive(false);
         }
 
+        private void BuildBagPanel()
+        {
+            bagOverlay = Overlay("Bag Screen");
+            RectTransform card = Card("Bag Card", bagOverlay, Cream);
+            At(card, .5f, .5f, .5f, .5f, 0, 0, 440, 376);
+            SpanTop(Label("가방", card, 38, Ink, TextAnchor.MiddleLeft, true).rectTransform, 23, 28, 112, 50);
+            bagCloseButton = ActionButton("Bag Close", card, "닫기", Paper, Ink);
+            Right(bagCloseButton, 24, 28, 68, 40);
+            bagSize = Label("가방 용량 0 / 20", card, 20, Muted);
+            SpanTop(bagSize.rectTransform, 78, 30, 30, 35);
+            SpanTop(Surface("Bag Divider", card, Paper, false).rectTransform, 122, 28, 28, 2);
+            bagContents = Label("가방이 비어 있습니다.", card, 22, Ink, TextAnchor.UpperLeft);
+            bagContents.lineSpacing = 1.3f;
+            Stretch(bagContents.rectTransform, 30, 146, 30, 24);
+            bagOverlay.gameObject.SetActive(false);
+        }
+
+        private void UpdateBag()
+        {
+            bagSize.text = $"가방 용량  {farm.BagCount:N0} / {farm.BagCapacity:N0}";
+            bagText.Clear();
+            foreach (var crop in farm.crops)
+            {
+                if (crop == null)
+                    continue;
+                int count = farm.BagQuantity(crop.id);
+                if (count <= 0)
+                    continue;
+                if (bagText.Length > 0)
+                    bagText.AppendLine();
+                bagText.Append(crop.title).Append("  ").Append(count.ToString("N0"));
+            }
+            bagContents.text = bagText.Length > 0 ? bagText.ToString() : "가방이 비어 있습니다.";
+        }
+
         private void UpdateHud()
         {
             remainingValue.text = $"{farm.RemainingCells:N0} / {farm.TotalCells:N0}";
@@ -344,8 +439,8 @@ namespace GridFarm
             SetBar(cropProgress, farm.RemainingCells, farm.TotalCells);
             SetBar(bagProgress, farm.BagCount, farm.BagCapacity);
             controlsLabel.text = farm.IsDriving
-                ? "WASD  운전     V  시점     E  하차     Esc  메뉴"
-                : "WASD  이동     좌클릭 유지  수확     E  상호작용     Esc  메뉴";
+                ? "WASD  운전     V  시점     E  하차     Q  가방     Esc  메뉴"
+                : "WASD  이동     좌클릭 유지  수확     E  상호작용     Q  가방     Esc  메뉴";
         }
 
         private void UpdateStation(FarmStation station, bool resetScroll)
@@ -359,8 +454,7 @@ namespace GridFarm
 
             IReadOnlyList<FarmOption> options = farm.GetOptions(station.kind);
             int count = options?.Count ?? 0;
-            const float rowHeight = 94f;
-            const float rowGap = 9f;
+            float rowHeight = optionTemplate.rect.height;
             stationOptions.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical,
                 Mathf.Max(0f, count * (rowHeight + rowGap) - rowGap));
             stationScrollbar.gameObject.SetActive(stationOptions.rect.height > stationScroll.viewport.rect.height + 1f);
@@ -373,13 +467,13 @@ namespace GridFarm
                 FarmOption option = options[index];
                 row.Option = option;
                 row.Root.gameObject.SetActive(true);
-                SpanTop(row.Root, index * (rowHeight + rowGap), 0, 0, rowHeight);
+                row.Root.anchoredPosition = optionTemplate.anchoredPosition + Vector2.down * (index * (rowHeight + rowGap));
                 row.Title.text = option.Title;
                 row.Detail.text = option.Detail;
                 row.Action.text = option.ActionLabel;
                 row.Button.interactable = option.Enabled && option.Execute != null;
-                row.Action.color = row.Button.interactable ? Ivory : Muted;
-                row.Fill.color = row.Button.interactable ? Forest : Paper;
+                row.Action.color = row.Button.interactable ? row.EnabledText : disabledOptionText;
+                row.Fill.color = row.Button.interactable ? row.EnabledFill : disabledOptionFill;
             }
 
             for (int index = count; index < rows.Count; index++)
@@ -392,17 +486,39 @@ namespace GridFarm
             }
         }
 
+        private RectTransform BuildOptionTemplate()
+        {
+            RectTransform root = Surface("Station Option Template", stationOptions, Ivory).rectTransform;
+            SpanTop(root, 0, 0, 0, 94f);
+
+            Text title = Label("항목 이름", root, 23, Ink, TextAnchor.MiddleLeft, true);
+            title.name = "Title";
+            SpanTop(title.rectTransform, 7, 15, 152, 37);
+            Text detail = Label("항목 설명", root, 16, Muted, TextAnchor.UpperLeft);
+            detail.name = "Detail";
+            SpanTop(detail.rectTransform, 44, 15, 152, 44);
+
+            Button button = ActionButton("Option Action", root, "선택", Forest, Ivory);
+            Right(button, 12, 24, 123, 46);
+            root.gameObject.SetActive(false);
+            return root;
+        }
+
         private OptionRow BuildOptionRow()
         {
-            var row = new OptionRow();
-            row.Root = Surface("Station Option", stationOptions, Ivory).rectTransform;
-            row.Title = Label("", row.Root, 23, Ink, TextAnchor.MiddleLeft, true);
-            SpanTop(row.Title.rectTransform, 7, 15, 152, 37);
-            row.Detail = Label("", row.Root, 16, Muted, TextAnchor.UpperLeft);
-            row.Detail.horizontalOverflow = HorizontalWrapMode.Wrap;
-            SpanTop(row.Detail.rectTransform, 44, 15, 152, 44);
-
-            row.Button = ActionButton("Option Action", row.Root, "", Forest, Ivory, () =>
+            RectTransform root = Instantiate(optionTemplate, stationOptions, false);
+            var row = new OptionRow
+            {
+                Root = root,
+                Title = root.Find("Title").GetComponent<Text>(),
+                Detail = root.Find("Detail").GetComponent<Text>(),
+                Button = root.GetComponentInChildren<Button>(true)
+            };
+            row.Action = row.Button.GetComponentInChildren<Text>(true);
+            row.Fill = (Image)row.Button.targetGraphic;
+            row.EnabledText = row.Action.color;
+            row.EnabledFill = row.Fill.color;
+            row.Button.onClick.AddListener(() =>
             {
                 FarmOption option = row.Option;
                 if (option == null || !option.Enabled)
@@ -410,9 +526,6 @@ namespace GridFarm
                 option.Execute?.Invoke();
                 nextRefresh = 0f;
             });
-            Right(row.Button, 12, 24, 123, 46);
-            row.Action = row.Button.GetComponentInChildren<Text>();
-            row.Fill = (Image)row.Button.targetGraphic;
             return row;
         }
 
@@ -436,7 +549,7 @@ namespace GridFarm
             return farm.CanReset ? "농지 재생 가능" : $"재생까지 {Mathf.CeilToInt(farm.ResetRemaining)}초";
         }
 
-        private Button ActionButton(string name, Transform parent, string title, Color fill, Color ink, Action onClick)
+        private Button ActionButton(string name, Transform parent, string title, Color fill, Color ink)
         {
             Image image = Surface(name, parent, fill);
             image.raycastTarget = true;
@@ -453,7 +566,6 @@ namespace GridFarm
                 colorMultiplier = 1f,
                 fadeDuration = 0.1f
             };
-            button.onClick.AddListener(() => onClick());
             Text text = Label(title, image.transform, 19, ink, TextAnchor.MiddleCenter, true);
             text.resizeTextForBestFit = true;
             text.resizeTextMinSize = 13;
@@ -544,9 +656,16 @@ namespace GridFarm
 
         private Sprite CreatePanelSprite()
         {
+            roundedTexture = CreatePanelTexture();
+            return Sprite.Create(roundedTexture, new Rect(0, 0, roundedTexture.width, roundedTexture.height),
+                new Vector2(.5f, .5f), 100f, 0, SpriteMeshType.FullRect, new Vector4(15, 15, 15, 15));
+        }
+
+        public static Texture2D CreatePanelTexture()
+        {
             const int size = 48;
             const float radius = 13f;
-            roundedTexture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
             {
                 name = "Farm Rounded Panel",
                 wrapMode = TextureWrapMode.Clamp,
@@ -566,10 +685,9 @@ namespace GridFarm
                 }
             }
 
-            roundedTexture.SetPixels32(pixels);
-            roundedTexture.Apply(false, true);
-            return Sprite.Create(roundedTexture, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f,
-                0, SpriteMeshType.FullRect, new Vector4(15, 15, 15, 15));
+            texture.SetPixels32(pixels);
+            texture.Apply();
+            return texture;
         }
 
         private static RectTransform Node(string name, Transform parent)

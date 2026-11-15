@@ -9,11 +9,14 @@ namespace GridFarm
         private const int TractorId = 1;
         private const int HarvesterId = 2;
         private const int DynamicVehicleLayer = 2;
+        private const int MaxSpeedLevel = 3;
+        private const int BaseSpeedUpgradeCost = 400;
+        private const float MaxDriveStep = 0.5f;
         private readonly Collider[] vehicleContacts = new Collider[48];
 
         [Header("수확 차량 성능")]
-        [SerializeField] private VehicleSettings tractor = new VehicleSettings("수확 트랙터", 560, 0.65f, 7.1f, 76f, 70, 1, 2.75f);
-        [SerializeField] private VehicleSettings harvester = new VehicleSettings("콤바인", 1280, 0.55f, 6.1f, 59f, 160, 2, 4.65f);
+        [SerializeField] private VehicleSettings tractor = new VehicleSettings("수확 트랙터", 560, 0.65f, 9.15f);
+        [SerializeField] private VehicleSettings harvester = new VehicleSettings("콤바인", 1280, 0.55f, 6.1f);
 
         private Transform walkingCameraParent;
         private Vector3 walkingCameraPosition;
@@ -50,13 +53,10 @@ namespace GridFarm
                 var owned = FindVehicle(id);
                 if (owned == null)
                 {
-                    string detail = id == TractorId
-                        ? "민첩한 소형 수확기. 구매하면 차량 하역장을 이용할 수 있습니다."
-                        : "넓은 전방 커터와 대형 저장고를 갖춘 수확기입니다.";
                     yield return new FarmOption
                     {
                         Title = settings.label,
-                        Detail = $"{detail} 적재 {settings.capacity}개 · 폭 {settings.cutterWidth:0.0}m",
+                        Detail = $"최고 속도 {settings.moveSpeed * 3.6f:0.#} km/h · 적재 {settings.Capacity}개 · 수확 폭 {settings.cutterWidth:0.0}m",
                         ActionLabel = $"{settings.price:N0} G · 구매",
                         Enabled = game.Money >= settings.price && GetVehicleSpawn(id) != null && GetVehiclePrefab(id) != null,
                         Execute = () => BuyVehicle(game, id)
@@ -64,14 +64,34 @@ namespace GridFarm
                     continue;
                 }
 
+                int level = owned.State.speedLevel;
+                bool canUpgrade = level < MaxSpeedLevel;
+                int cost = BaseSpeedUpgradeCost << level;
+                float speedKph = owned.TopSpeed * 3.6f;
+                string detail = $"속도 {level}단계 · 최고 속도 {speedKph:0.#} km/h";
+                if (canUpgrade)
+                    detail += $" → {speedKph * 2f:0.#} km/h";
                 yield return new FarmOption
                 {
-                    Title = settings.label,
-                    Detail = $"적재 {owned.State.stock.Count}/{owned.State.stock.Capacity} · 수확 폭 {settings.cutterWidth:0.0}m · 칸당 {settings.ItemsPerCell}개",
-                    ActionLabel = "보유 중",
-                    Enabled = false
+                    Title = $"{settings.label} 속도 강화",
+                    Detail = $"{detail} · 적재 {owned.State.stock.Count}/{owned.State.stock.Capacity}",
+                    ActionLabel = canUpgrade ? $"{cost:N0} G · 강화" : "최대 단계",
+                    Enabled = canUpgrade && game.Money >= cost,
+                    Execute = () => UpgradeVehicleSpeed(game, id, level)
                 };
             }
+        }
+
+        private void UpgradeVehicleSpeed(FarmGame game, int id, int expectedLevel)
+        {
+            var vehicle = FindVehicle(id);
+            if (vehicle == null || vehicle.State.speedLevel != expectedLevel || expectedLevel >= MaxSpeedLevel ||
+                !game.Spend(BaseSpeedUpgradeCost << expectedLevel))
+                return;
+
+            vehicle.State.speedLevel++;
+            game.MarkDirty();
+            game.Notify($"{vehicle.Settings.label} 속도 {vehicle.State.speedLevel}단계 · {vehicle.TopSpeed * 3.6f:0.#} km/h");
         }
 
         private Transform GetVehicleSpawn(int id) => id == TractorId ? tractorSpawn : harvesterSpawn;
@@ -154,11 +174,12 @@ namespace GridFarm
                 bounds = new Bounds(new Vector3(0, 1, 0), new Vector3(2.2f, 2, 3.3f));
 
             float cutterZ = bounds.max.z + 0.33f;
+            Transform reel = null;
             if (state.id == HarvesterId)
             {
-                var cutter = visual.Find("Crop_Cutter");
-                if (cutter != null)
-                    cutterZ = cutter.position.z;
+                reel = visual.Find("Crop_Cutter");
+                if (reel != null)
+                    cutterZ = reel.position.z;
             }
             else
             {
@@ -172,7 +193,8 @@ namespace GridFarm
             collider.size = new Vector3(bounds.size.x * 0.88f, colliderHeight, bounds.size.z * 0.94f);
             collider.center = new Vector3(bounds.center.x, colliderHeight * 0.5f + 0.18f, bounds.center.z);
             state.stock ??= new FarmStock();
-            state.stock.capacity = settings.Capacity;
+            state.stock.SetCapacity(settings.Capacity);
+            state.speedLevel = Mathf.Clamp(state.speedLevel, 0, MaxSpeedLevel);
 
             var wheels = new List<Wheel>();
             foreach (var child in visual.GetComponentsInChildren<Transform>())
@@ -183,7 +205,7 @@ namespace GridFarm
 
             float seatY = Mathf.Max(1.25f, bounds.max.y + (state.id == TractorId ? -0.16f : 0.09f));
             float seatZ = state.id == TractorId ? 0.24f : 0.81f;
-            var vehicle = new Vehicle(state, settings, body, collider, cutterZ, new Vector3(0, seatY, seatZ), wheels);
+            var vehicle = new Vehicle(state, settings, body, collider, cutterZ, new Vector3(0, seatY, seatZ), wheels, reel);
             body.SetPositionAndRotation(state.position, Quaternion.Euler(0, state.yaw, 0));
             Physics.SyncTransforms();
             vehicles.Add(vehicle);
@@ -332,35 +354,56 @@ namespace GridFarm
         {
             var vehicle = driven;
             var body = vehicle.Body;
-            float speedLimit = move.y < 0 ? vehicle.Settings.moveSpeed * 0.48f : vehicle.Settings.moveSpeed;
+            float speedLimit = move.y < 0 ? vehicle.TopSpeed * 0.48f : vehicle.TopSpeed;
             float acceleration = Mathf.Abs(move.y) < 0.01f ? vehicle.Settings.brake : vehicle.Settings.acceleration;
-            vehicle.Speed = Mathf.MoveTowards(vehicle.Speed, move.y * speedLimit, deltaTime * acceleration);
+            vehicle.Speed = Mathf.MoveTowards(vehicle.Speed, move.y * speedLimit,
+                deltaTime * acceleration * vehicle.SpeedMultiplier);
             float turn = Mathf.Clamp01(Mathf.Abs(vehicle.Speed) * 0.45f);
             float yaw = move.x * vehicle.Settings.turnSpeed * turn * Mathf.Sign(vehicle.Speed) * deltaTime;
-            Vector3 oldPosition = body.position;
-            Quaternion oldRotation = body.rotation;
-            Quaternion rotation = oldRotation * Quaternion.Euler(0, yaw, 0);
-            Quaternion travelDirection = oldRotation * Quaternion.Euler(0, yaw * 0.5f, 0);
             float travel = vehicle.Speed * deltaTime;
-            Vector3 position = oldPosition + travelDirection * Vector3.forward * travel;
             if (Mathf.Abs(travel) > 0.0005f)
-            {
-                if (VehicleBlocked(game, vehicle, position, rotation))
-                    vehicle.Speed = 0;
-                else
-                {
-                    body.SetPositionAndRotation(position, rotation);
-                    Physics.SyncTransforms();
-                    RollWheels(vehicle, travel, move.x);
-                    HarvestFromVehicle(game, vehicle, oldPosition, oldRotation, position, rotation);
-                    game.MarkDirty();
-                }
-            }
+                MoveVehicle(game, vehicle, travel, yaw, move.x);
+            if (vehicle.Reel != null)
+                vehicle.Reel.Rotate(Vector3.right, Mathf.Lerp(100f, 220f, turn) * deltaTime, Space.Self);
 
             cameraYaw = Mathf.Clamp(cameraYaw + look.x * game.mouseSensitivity, -155, 155);
             cameraPitch = Mathf.Clamp(cameraPitch - look.y * game.mouseSensitivity, -43, 53);
             UpdateVehicleCamera(game, Mathf.Clamp01(deltaTime * 12f));
             TryUnload(game, vehicle);
+        }
+
+        private void MoveVehicle(FarmGame game, Vehicle vehicle, float travel, float yaw, float steering)
+        {
+            var body = vehicle.Body;
+            Vector3 oldPosition = body.position;
+            Quaternion oldRotation = body.rotation;
+            Vector3 position = oldPosition;
+            Quaternion rotation = oldRotation;
+            int steps = Mathf.CeilToInt(Mathf.Abs(travel) / MaxDriveStep);
+            float stepDistance = travel / steps;
+            Quaternion stepRotation = Quaternion.Euler(0, yaw / steps, 0);
+            Quaternion halfway = Quaternion.Euler(0, yaw / steps * 0.5f, 0);
+            int completed = 0;
+            for (; completed < steps; completed++)
+            {
+                Vector3 nextPosition = position + rotation * halfway * Vector3.forward * stepDistance;
+                Quaternion nextRotation = rotation * stepRotation;
+                if (VehicleBlocked(game, vehicle, nextPosition, nextRotation))
+                {
+                    vehicle.Speed = 0;
+                    break;
+                }
+                position = nextPosition;
+                rotation = nextRotation;
+            }
+            if (completed == 0)
+                return;
+
+            body.SetPositionAndRotation(position, rotation);
+            Physics.SyncTransforms();
+            RollWheels(vehicle, stepDistance * completed, steering);
+            HarvestFromVehicle(game, vehicle, oldPosition, oldRotation, position, rotation);
+            game.MarkDirty();
         }
 
         private bool VehicleBlocked(FarmGame game, Vehicle vehicle, Vector3 position, Quaternion rotation)
@@ -402,7 +445,7 @@ namespace GridFarm
             float halfDepth = vehicle.Settings.cutterDepth * 0.5f;
             float searchRadius = halfWidth + halfDepth + (end - start).magnitude;
             int steps = Mathf.Max(1, Mathf.CeilToInt((end - start).magnitude / 0.27f));
-            foreach (var cell in game.ReadyCells)
+            foreach (var cell in game.CellsInRange(start, searchRadius))
             {
                 if (!cell.Ready || HorizontalDistanceSquared(start, cell.Position) > searchRadius * searchRadius)
                     continue;
@@ -484,27 +527,23 @@ namespace GridFarm
             [Min(0), Tooltip("차량 구매 비용(G)입니다.")] public int price;
             [Min(.05f), Tooltip("차량 프리팹의 크기 배율입니다.")] public float scale;
             [Min(.1f), Tooltip("최대 전진 속도(m/s)입니다.")] public float moveSpeed;
-            [Min(1), Tooltip("최대 회전 속도(도/초)입니다.")] public float turnSpeed;
+            [Min(1), Tooltip("최대 회전 속도(도/초)입니다.")] public float turnSpeed = 59f;
             [Min(.1f), Tooltip("가속도(m/s²)입니다.")] public float acceleration = 5.5f;
             [Min(.1f), Tooltip("감속도(m/s²)입니다.")] public float brake = 9f;
-            [Min(1), Tooltip("최대 적재량입니다.")] public int capacity;
-            [Min(1), Tooltip("한 칸에서 얻는 작물 수입니다.")] public int itemsPerCell;
-            [Min(.1f), Tooltip("수확 커터의 너비(m)입니다.")] public float cutterWidth;
+            [Min(1), Tooltip("최대 적재량입니다.")] public int capacity = 160;
+            [Min(1), Tooltip("한 칸에서 얻는 작물 수입니다.")] public int itemsPerCell = 2;
+            [Min(.1f), Tooltip("수확 커터의 너비(m)입니다.")] public float cutterWidth = 4.65f;
             [Min(.1f), Tooltip("수확 커터의 깊이(m)입니다.")] public float cutterDepth = 1.10f;
 
             public int Capacity => Mathf.Max(1, capacity);
             public int ItemsPerCell => Mathf.Clamp(itemsPerCell, 1, Capacity);
 
-            public VehicleSettings(string name, int cost, float size, float speed, float turn, int stock, int yieldPerCell, float width)
+            public VehicleSettings(string name, int cost, float size, float speed)
             {
                 label = name;
                 price = cost;
                 scale = size;
                 moveSpeed = speed;
-                turnSpeed = turn;
-                capacity = stock;
-                itemsPerCell = yieldPerCell;
-                cutterWidth = width;
             }
         }
 
@@ -535,10 +574,13 @@ namespace GridFarm
             public readonly float CutterZ;
             public readonly Vector3 Seat;
             public readonly List<Wheel> Wheels;
+            public readonly Transform Reel;
+            public int SpeedMultiplier => 1 << State.speedLevel;
+            public float TopSpeed => Settings.moveSpeed * SpeedMultiplier;
             public float Speed;
 
             public Vehicle(VehicleState state, VehicleSettings settings, Transform body, BoxCollider collider,
-                float cutterZ, Vector3 seat, List<Wheel> wheels)
+                float cutterZ, Vector3 seat, List<Wheel> wheels, Transform reel)
             {
                 State = state;
                 Settings = settings;
@@ -547,6 +589,7 @@ namespace GridFarm
                 CutterZ = cutterZ;
                 Seat = seat;
                 Wheels = wheels;
+                Reel = reel;
             }
         }
     }

@@ -10,7 +10,7 @@ namespace GridFarm
         [Serializable]
         sealed class SaveData
         {
-            public int version = 2, money, fieldLevel;
+            public int version = 2, money, fieldLevel, bagLevel;
             public float resetRemaining;
             public bool autoResetUnlocked, autoResetEnabled;
             public string equipped, actors;
@@ -25,7 +25,7 @@ namespace GridFarm
         {
             public string id, planted, nextCrop;
             public bool unlocked;
-            public int width, depth;
+            public int width, depth, firstColumn;
             public List<int> harvested = new();
         }
 
@@ -67,14 +67,16 @@ namespace GridFarm
             if (save == null)
                 return null;
             Money = Mathf.Max(0, save.money);
-            ResetRemaining = Mathf.Clamp(save.resetRemaining, 0, resetCooldownSeconds);
             AutoResetUnlocked = save.autoResetUnlocked;
             AutoResetEnabled = save.autoResetEnabled && AutoResetUnlocked;
+            bagLevel = Mathf.Clamp(save.bagLevel, 0, BagUpgradeCount);
+            bag.capacity = CapacityAtLevel(bagLevel);
             bag.Restore(save.bag, IsKnownCrop);
             handDepot.Restore(save.handDepot, IsKnownCrop);
             vehicleDepot.Restore(save.vehicleDepot, IsKnownCrop);
             FieldLevel = Mathf.Clamp(save.fieldLevel, 0, MaxFieldLevel);
             var savedField = save.version == 1 ? MigrateLegacyField(save.plots) : save.field;
+            ResetRemaining = Mathf.Clamp(save.resetRemaining, 0, FieldResetCooldown);
             if (savedField?.id == Field.id)
             {
                 if (IsKnownCrop(savedField.planted))
@@ -125,11 +127,12 @@ namespace GridFarm
             var harvested = new HashSet<int>(record.harvested);
             foreach (var cell in cells)
             {
-                if (cell.X >= record.width || cell.Z >= record.depth ||
-                    !harvested.Contains(cell.Z * record.width + cell.X))
+                int column = cell.X - record.firstColumn;
+                if (column < 0 || column >= record.width || cell.Z >= record.depth ||
+                    !harvested.Contains(cell.Z * record.width + column))
                     continue;
                 cell.Ready = false;
-                cell.Visual.SetActive(false);
+                SetCropVisible(cell, false);
                 RemainingCells--;
             }
         }
@@ -145,6 +148,7 @@ namespace GridFarm
             var data = new SaveData
             {
                 money = Money,
+                bagLevel = bagLevel,
                 fieldLevel = FieldLevel,
                 resetRemaining = ResetRemaining,
                 autoResetUnlocked = AutoResetUnlocked,
@@ -157,13 +161,13 @@ namespace GridFarm
                 field = new PlotRecord
                 {
                     id = Field.id, planted = planted, nextCrop = pendingCrop,
-                    unlocked = true, width = FieldWidth, depth = FieldDepth
+                    unlocked = true, width = FieldWidth, depth = FieldDepth, firstColumn = FirstFieldColumn
                 }
             };
             foreach (var cell in cells)
             {
                 if (!cell.Ready)
-                    data.field.harvested.Add(cell.Z * FieldWidth + cell.X);
+                    data.field.harvested.Add(cell.Z * FieldWidth + cell.X - FirstFieldColumn);
             }
             for (int i = 0; i < equipment.Length; i++)
             {

@@ -191,6 +191,7 @@ namespace GridFarm
         private sealed class VehicleState : PositionedActorState
         {
             public bool chaseCamera;
+            public int speedLevel;
         }
     }
 }

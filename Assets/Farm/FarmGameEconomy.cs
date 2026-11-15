@@ -7,117 +7,12 @@ namespace GridFarm
 {
     public sealed partial class FarmGame
     {
-        void SetFieldGround()
-        {
-            var field = Field;
-            if (field.cultivatedGround != null)
-                field.cultivatedGround.SetActive(FieldLevel == 0);
-            for (int i = 0; i < MaxFieldLevel; i++)
-            {
-                var ground = field.expansions[i].ground;
-                if (ground != null)
-                    ground.SetActive(FieldLevel == i + 1);
-            }
-            var current = FieldLevel == 0 ? field.cultivatedGround : field.expansions[FieldLevel - 1].ground;
-            if (current != null)
-                ResizeFieldGround(current.transform, field, FieldWidth, FieldDepth);
-        }
-
-        static void ResizeFieldGround(Transform ground, FarmPlot field, int width, int depth)
-        {
-            var bed = ground.Find("경작지 테두리");
-            if (bed == null)
-                return;
-
-            const float border = .17f;
-            ground.rotation = field.origin.rotation * Quaternion.Inverse(bed.localRotation);
-            float currentWidth = bed.TransformVector(Vector3.right).magnitude;
-            float currentDepth = bed.TransformVector(Vector3.forward).magnitude;
-            if (currentWidth <= .001f || currentDepth <= .001f)
-                return;
-
-            Vector3 scale = ground.localScale;
-            scale.x *= (width * field.cellSize + border) / currentWidth;
-            scale.z *= (depth * field.cellSize + border) / currentDepth;
-            ground.localScale = scale;
-
-            var center = field.origin.TransformPoint(new Vector3((width - 1) * field.cellSize * .5f,
-                0, (depth - 1) * field.cellSize * .5f));
-            ground.position += Vector3.ProjectOnPlane(center - bed.position, field.origin.up);
-        }
-
-        static bool PreviewMatchesCell(FarmPlot field, Transform crop, int x, int z)
-        {
-            Vector3 local = field.origin.InverseTransformPoint(crop.position);
-            return Mathf.Abs(local.x - x * field.cellSize) < .005f &&
-                Mathf.Abs(local.z - z * field.cellSize) < .005f;
-        }
-
-        void AddFieldCells(int previousWidth, int previousDepth)
-        {
-            var crop = cropById[planted];
-            var field = Field;
-            var preview = field.initialVisuals;
-            bool usePreview = preview != null && crop.id == field.cropId &&
-                preview.childCount > 0 && preview.childCount == field.width * field.depth &&
-                PreviewMatchesCell(field, preview.GetChild(0), 0, 0) &&
-                PreviewMatchesCell(field, preview.GetChild(preview.childCount - 1), field.width - 1, field.depth - 1);
-            if (preview != null)
-                preview.gameObject.SetActive(usePreview);
-
-            float scale = 1;
-            float lift = .065f;
-            bool measured = false;
-            for (int z = 0; z < FieldDepth; z++)
-            for (int x = 0; x < FieldWidth; x++)
-            {
-                if (x < previousWidth && z < previousDepth)
-                    continue;
-
-                Vector3 position = field.origin.TransformPoint(x * field.cellSize, 0, z * field.cellSize);
-                GameObject visual;
-                if (usePreview && x < field.width && z < field.depth)
-                {
-                    visual = preview.GetChild(z * field.width + x).gameObject;
-                }
-                else
-                {
-                    if (generatedCrops == null)
-                    {
-                        generatedCrops = new GameObject("작물 · " + field.title).transform;
-                        generatedCrops.SetParent(field.origin, false);
-                    }
-                    visual = Instantiate(crop.visual, position, field.origin.rotation, generatedCrops);
-                    visual.name = $"{crop.title} [{x + 1}, {z + 1}]";
-                    if (!measured)
-                    {
-                        measured = true;
-                        if (visual.TryGetComponent<Renderer>(out var renderer))
-                        {
-                            var bounds = renderer.bounds;
-                            float span = Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
-                            scale = crop.visualSpan / Mathf.Max(.01f, span);
-                            lift += (position.y - bounds.min.y) * scale;
-                        }
-                    }
-                    visual.transform.localScale *= scale;
-                    visual.transform.SetPositionAndRotation(position + Vector3.up * lift,
-                        field.origin.rotation * Quaternion.Euler(0, (x * 73 + z * 47) % 360, 0));
-                    foreach (var collider in visual.GetComponentsInChildren<Collider>())
-                        collider.enabled = false;
-                }
-                visual.SetActive(true);
-                cells.Add(new FarmCell { X = x, Z = z, Ready = true, Position = position, CropId = crop.id, Visual = visual });
-                RemainingCells++;
-            }
-        }
-
         public bool TryHarvest(FarmCell cell, FarmStock stock, int amount)
         {
             if (cell == null || !cell.Ready || stock == null || !stock.TryAdd(cell.CropId, amount))
                 return false;
             cell.Ready = false;
-            cell.Visual.SetActive(false);
+            SetCropVisible(cell, false);
             RemainingCells--;
             MarkDirty();
             return true;
@@ -140,20 +35,22 @@ namespace GridFarm
                 foreach (var cell in cells)
                     cell.Ready = false;
                 cells.Clear();
+                fieldGrid.Clear();
+                cropChunks.Clear();
                 RemainingCells = 0;
                 planted = pendingCrop;
-                AddFieldCells(0, 0);
+                AddFieldCells();
             }
             pendingCrop = null;
 
             foreach (var cell in cells)
             {
                 cell.Ready = true;
-                cell.Visual.SetActive(true);
+                SetCropVisible(cell, true);
             }
             RemainingCells = TotalCells;
             autoResetWait = 0;
-            ResetRemaining = Mathf.Max(.1f, resetCooldownSeconds);
+            ResetRemaining = FieldResetCooldown;
             effects.ResetChime();
             MarkDirty();
             Notify($"농지를 재생했습니다. 수확할 작물 {TotalCells}칸");
@@ -221,6 +118,7 @@ namespace GridFarm
                     break;
 
                 case FarmStationKind.Craft:
+                    options.Add(BagUpgradeOption());
                     AddCraftOptions(options);
                     break;
 
@@ -292,6 +190,36 @@ namespace GridFarm
         {
             options.Add(Option("자동 재생", "대기 시간 종료 또는 전체 수확 시 농지를 다시 채웁니다.",
                 AutoResetEnabled ? "끄기" : "켜기", true, () => SetAutoReset(!AutoResetEnabled)));
+        }
+
+        int BagUpgradeCount => Mathf.Min(bagUpgradeCosts?.Length ?? 0, 30);
+
+        int CapacityAtLevel(int level) =>
+            (int)Math.Min(int.MaxValue, (long)Mathf.Max(1, bagCapacity) << level);
+
+        public int BagQuantity(string cropId) => bag?.Quantity(cropId) ?? 0;
+
+        FarmOption BagUpgradeOption()
+        {
+            if (bagLevel >= BagUpgradeCount || BagCapacity == int.MaxValue)
+                return Option("가방 업그레이드", $"가방 용량 {BagCapacity:N0}개", "최대 단계", false, null);
+
+            int level = bagLevel;
+            int nextCapacity = CapacityAtLevel(level + 1);
+            int cost = Mathf.Max(0, bagUpgradeCosts[level]);
+            return Option("가방 업그레이드", $"가방 용량 {BagCapacity:N0}개 → {nextCapacity:N0}개",
+                $"{cost:N0} G", Money >= cost, () => UpgradeBag(level));
+        }
+
+        void UpgradeBag(int expectedLevel)
+        {
+            if (bagLevel != expectedLevel || bagLevel >= BagUpgradeCount ||
+                BagCapacity == int.MaxValue || !Spend(Mathf.Max(0, bagUpgradeCosts[bagLevel])))
+                return;
+
+            bagLevel++;
+            bag.capacity = CapacityAtLevel(bagLevel);
+            Notify($"가방 용량 {BagCapacity:N0}개");
         }
 
         void AddCraftOptions(List<FarmOption> options)
@@ -378,15 +306,15 @@ namespace GridFarm
             if (FieldLevel != expectedLevel || FieldLevel >= MaxFieldLevel)
                 return;
             var expansion = Field.expansions[FieldLevel];
-            int oldWidth = FieldWidth;
-            int oldDepth = FieldDepth;
-            if (expansion.width < oldWidth || expansion.depth < oldDepth ||
-                expansion.width * expansion.depth <= oldWidth * oldDepth || !Spend(expansion.cost))
+            if (expansion.firstColumn > FirstFieldColumn ||
+                expansion.firstColumn + expansion.width < FirstFieldColumn + FieldWidth ||
+                expansion.depth < FieldDepth || expansion.width * expansion.depth <= TotalCells || !Spend(expansion.cost))
                 return;
 
             FieldLevel++;
+            ResetRemaining = Mathf.Min(ResetRemaining, FieldResetCooldown);
             SetFieldGround();
-            AddFieldCells(oldWidth, oldDepth);
+            AddFieldCells();
             effects.ResetChime();
             Notify($"농지 확장 완료 · {FieldWidth}×{FieldDepth}");
         }

@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
-using UnityEngine.SceneManagement;
 
 namespace GridFarm
 {
@@ -34,6 +33,7 @@ namespace GridFarm
 
         [Header("바닥 표시")]
         public Shader markerShader;
+        [SerializeField] MeshRenderer ringRenderer;
         [Min(.005f), Tooltip("지면과 원 표시의 간격(m)입니다.")]
         public float markerHeight = .065f;
         public Color idleColor = new(.20f, .90f, .65f, .85f);
@@ -55,15 +55,18 @@ namespace GridFarm
         GameObject marker;
         Mesh markerMesh;
         Material markerMaterial;
+        MaterialPropertyBlock ringProperties;
         float nextPulse, markerActivity;
 
         public bool Contains(Vector3 position)
         {
-            Vector3 offset = position - transform.position;
+            Vector3 offset = transform.InverseTransformPoint(position);
             float effectiveRadius = Mathf.Max(.25f, radius);
             return Mathf.Abs(offset.y) <= heightTolerance &&
                 offset.x * offset.x + offset.z * offset.z <= effectiveRadius * effectiveRadius;
         }
+
+        void OnEnable() => DrawMarker(0, 0);
 
         void LateUpdate()
         {
@@ -176,6 +179,20 @@ namespace GridFarm
 
         void DrawMarker(float activity, float phase)
         {
+            if (ringRenderer != null)
+            {
+                ringRenderer.transform.localPosition = Vector3.up * markerHeight;
+                float diameter = Mathf.Max(.25f, radius) * 2;
+                ringRenderer.transform.localScale = new Vector3(diameter, diameter, 1);
+                ringProperties ??= new MaterialPropertyBlock();
+                ringRenderer.GetPropertyBlock(ringProperties);
+                ringProperties.SetColor(TintId, Color.Lerp(idleColor, loadingColor, activity));
+                ringProperties.SetFloat(ActivityId, activity);
+                ringProperties.SetFloat(PhaseId, phase);
+                ringRenderer.SetPropertyBlock(ringProperties);
+                return;
+            }
+
             Shader shader = markerShader != null ? markerShader : Shader.Find("Grid Farm/Deposit Zone");
             if (shader == null || !shader.isSupported)
                 return;
@@ -186,7 +203,7 @@ namespace GridFarm
             }
 
             float size = Mathf.Max(.25f, radius);
-            marker.transform.SetPositionAndRotation(transform.position + Vector3.up * markerHeight, Quaternion.identity);
+            marker.transform.localPosition = Vector3.up * markerHeight;
             marker.transform.localScale = new Vector3(size, 1, size);
             markerMaterial.SetColor(TintId, Color.Lerp(idleColor, loadingColor, activity));
             markerMaterial.SetFloat(ActivityId, activity);
@@ -196,8 +213,7 @@ namespace GridFarm
         void CreateMarker(Shader shader)
         {
             marker = new GameObject("자동 적재 원형 표시") { hideFlags = HideFlags.HideAndDontSave, layer = gameObject.layer };
-            if (gameObject.scene.IsValid() && marker.scene != gameObject.scene)
-                SceneManager.MoveGameObjectToScene(marker, gameObject.scene);
+            marker.transform.SetParent(transform, false);
             markerMesh = new Mesh { name = "Deposit ring plane", hideFlags = HideFlags.HideAndDontSave };
             markerMesh.vertices = new[]
             {
@@ -227,6 +243,8 @@ namespace GridFarm
             flights.Clear();
             nextPulse = markerActivity = 0;
             ReleaseMarker();
+            if (ringRenderer != null)
+                ringRenderer.SetPropertyBlock(null);
         }
 
         void ReleaseMarker()

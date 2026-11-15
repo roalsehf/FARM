@@ -22,8 +22,10 @@ namespace GridFarm
         [InspectorName("농기구 성능과 제작 조건")] public EquipmentConfig[] equipment = EquipmentConfig.Defaults();
 
         [Header("운영 규칙")]
-        [InspectorName("가방 용량")]
-        [Min(1)] public int bagCapacity = 160;
+        [InspectorName("시작 가방 용량")]
+        [Min(1)] public int bagCapacity = 20;
+        [InspectorName("가방 업그레이드 단계별 비용")]
+        [SerializeField] int[] bagUpgradeCosts = { 90, 280, 750, 1800 };
         [InspectorName("손수확 적재함 용량"), Min(0), Tooltip("0이면 용량 제한이 없습니다.")]
         public int handDepotCapacity;
         [InspectorName("차량 하역 적재함 용량"), Min(0), Tooltip("0이면 용량 제한이 없습니다.")]
@@ -50,7 +52,8 @@ namespace GridFarm
         public int RemainingCells { get; private set; }
         public int TotalCells => cells.Count;
         public int BagCount => bag?.Count ?? 0;
-        public int BagCapacity => bagCapacity;
+        public int BagCapacity => bag?.Capacity ?? bagCapacity;
+        public bool BagOpen { get; private set; }
         public int HandStock => handDepot.Count;
         public int VehicleStock => vehicleDepot.Count;
         public int OwnedPlots => Field == null ? 0 : 1;
@@ -87,6 +90,7 @@ namespace GridFarm
         string planted, pendingCrop;
         bool[] ownedTools;
         int equippedTool;
+        int bagLevel;
         Vector3 spawnPosition, toolRestPosition;
         Quaternion spawnRotation, toolRestRotation;
         float pitch, fallVelocity, attackTimer, inputDelay, nextAutoSave;
@@ -122,7 +126,7 @@ namespace GridFarm
                 cropById.Add(crop.id, crop);
             PrepareEquipment();
 
-            bag = new FarmStock(bagCapacity);
+            bag = new FarmStock(CapacityAtLevel(0));
             handDepot.capacity = handDepotCapacity;
             vehicleDepot.capacity = vehicleDepotCapacity;
             planted = IsKnownCrop(Field.cropId) ? Field.cropId : crops[0].id;
@@ -132,7 +136,7 @@ namespace GridFarm
             var save = ReadSave();
             var savedField = ApplySave(save);
             SetFieldGround();
-            AddFieldCells(0, 0);
+            AddFieldCells();
             RestoreHarvestedCells(savedField);
             if (actors != null)
                 actors.ImportState(this, save?.actors);
@@ -176,7 +180,9 @@ namespace GridFarm
             var mouse = Mouse.current;
             if (keyboard?.escapeKey.wasPressedThisFrame == true)
             {
-                if (ActiveStation != null)
+                if (BagOpen)
+                    CloseBag();
+                else if (ActiveStation != null)
                     ClosePanel();
                 else
                     TogglePause();
@@ -187,6 +193,18 @@ namespace GridFarm
                 Save();
             if (Paused)
                 return;
+            if (keyboard?.qKey.wasPressedThisFrame == true && ActiveStation == null)
+            {
+                if (BagOpen)
+                    CloseBag();
+                else
+                {
+                    BagOpen = true;
+                    CancelSwing();
+                    SetCursor(false);
+                }
+                return;
+            }
 
             float dt = Time.deltaTime;
             if (ResetRemaining > 0)
@@ -202,7 +220,7 @@ namespace GridFarm
                 autoResetWait = 0;
             }
 
-            bool panelOpen = ActiveStation != null;
+            bool panelOpen = ActiveStation != null || BagOpen;
             Vector2 move = panelOpen ? Vector2.zero : moveAction?.ReadValue<Vector2>() ?? ReadMove(keyboard);
             Vector2 look = panelOpen ? Vector2.zero : lookAction?.ReadValue<Vector2>() ?? mouse?.delta.ReadValue() ?? Vector2.zero;
             actors?.Tick(this, dt, move, look);
@@ -329,7 +347,14 @@ namespace GridFarm
         {
             ActiveStation = null;
             inputDelay = .22f;
-            SetCursor(!Paused);
+            SetCursor(!Paused && !BagOpen);
+        }
+
+        public void CloseBag()
+        {
+            BagOpen = false;
+            inputDelay = .22f;
+            SetCursor(!Paused && ActiveStation == null);
         }
 
         public void TogglePause()
@@ -337,17 +362,18 @@ namespace GridFarm
             Paused = !Paused;
             Time.timeScale = Paused ? 0 : 1;
             inputDelay = .22f;
-            SetCursor(!Paused && ActiveStation == null);
+            SetCursor(!Paused && ActiveStation == null && !BagOpen);
         }
 
         void OnApplicationFocus(bool focused)
         {
             if (initialized && focused)
-                SetCursor(!Paused && ActiveStation == null);
+                SetCursor(!Paused && ActiveStation == null && !BagOpen);
         }
 
         void OnDestroy()
         {
+            ReleaseCropMaterials();
             if (activeInput != null)
                 Destroy(activeInput);
             if (Paused)
@@ -403,20 +429,27 @@ namespace GridFarm
         {
             candidates.Clear();
             var origin = player.position;
-            var forward = player.forward;
-            var right = player.right;
-            foreach (var cell in cells)
+            var field = Field;
+            float size = field.cellSize;
+            Vector3 local = field.origin.InverseTransformPoint(origin) / size;
+            Vector3 facing = field.origin.InverseTransformDirection(player.forward);
+            bool alongX = Mathf.Abs(facing.x) > Mathf.Abs(facing.z);
+            int sign = (alongX ? facing.x : facing.z) >= 0 ? 1 : -1;
+            float depth = alongX ? local.x : local.z;
+            float lateral = alongX ? local.z : local.x;
+            int firstDepth = Mathf.CeilToInt(depth * sign - .02f / size) * sign;
+            int firstLateral = Mathf.RoundToInt(lateral - (stats.widthCells - 1) * .5f);
+            for (int forwardCell = 0; forwardCell < stats.depthCells; forwardCell++)
+            for (int sideCell = 0; sideCell < stats.widthCells; sideCell++)
             {
-                if (!cell.Ready)
+                int forwardCoordinate = firstDepth + forwardCell * sign;
+                int sideCoordinate = firstLateral + sideCell;
+                var coordinate = alongX ? new Vector2Int(forwardCoordinate, sideCoordinate)
+                    : new Vector2Int(sideCoordinate, forwardCoordinate);
+                if (!fieldGrid.TryGetValue(coordinate, out var cell) || !cell.Ready)
                     continue;
                 Vector3 offset = cell.Position - origin;
-                if (Mathf.Abs(offset.y) > 1.8f)
-                    continue;
-                float size = Field.cellSize;
-                float depth = Vector3.Dot(offset, forward);
-                if (depth < -.02f || depth > Mathf.Min(stats.reachMeters, stats.depthCells * size + .42f))
-                    continue;
-                if (Mathf.Abs(Vector3.Dot(offset, right)) > stats.widthCells * size * .5f + .09f)
+                if (Mathf.Abs(offset.y) > 1.8f || Mathf.Abs(forwardCoordinate - depth) * size > stats.reachMeters)
                     continue;
                 candidates.Add(cell);
             }
