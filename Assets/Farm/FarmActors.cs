@@ -35,11 +35,11 @@ namespace GridFarm
             $"{driven.Settings.label}   {Mathf.Abs(driven.Speed) * 3.6f:0} km/h   " +
             $"적재 {driven.State.stock.Count}/{driven.State.stock.Capacity}";
 
-        public void Tick(FarmGame game, float deltaTime, Vector2 move, Vector2 look)
+        public void Tick(FarmGame game, float deltaTime, Vector2 move, Vector2 look, bool braking = false)
         {
             TickWorkers(game, deltaTime);
             if (driven != null)
-                TickVehicle(game, Mathf.Min(deltaTime, 0.1f), move, look);
+                TickVehicle(game, Mathf.Min(deltaTime, 0.1f), move, look, braking);
         }
 
         public bool TryInteract(FarmGame game)
@@ -86,6 +86,10 @@ namespace GridFarm
                 return WorkerOptions(game);
             if (station == FarmStationKind.Vehicles)
                 return VehicleOptions(game);
+            if (station == FarmStationKind.TractorDispatch)
+                return DispatchOptions(game, TractorId);
+            if (station == FarmStationKind.HarvesterDispatch)
+                return DispatchOptions(game, HarvesterId);
 
             return Array.Empty<FarmOption>();
         }
@@ -185,6 +189,8 @@ namespace GridFarm
         private sealed class WorkerState : PositionedActorState
         {
             public bool delivering;
+            public string displayName;
+            public int upgradeLevel;
         }
 
         [Serializable]

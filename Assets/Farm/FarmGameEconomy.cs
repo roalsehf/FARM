@@ -105,7 +105,8 @@ namespace GridFarm
             {
                 case FarmStationKind.Reset:
                     string detail = $"남은 작물 {RemainingCells}/{TotalCells}칸";
-                    detail += CanReset ? " · 지금 재생 가능" : $" · {Mathf.CeilToInt(ResetRemaining)}초 후 가능";
+                    detail += ExpansionResetPending ? $" · 확장 재생까지 {Mathf.CeilToInt(ResetRemaining)}초"
+                        : CanReset ? " · 지금 재생 가능" : $" · {Mathf.CeilToInt(ResetRemaining)}초 후 가능";
                     options.Add(Option("농지 재생", detail, "재생", CanReset, () => ResetFarm()));
                     if (AutoResetUnlocked)
                         AddAutoResetOption(options);
@@ -119,6 +120,7 @@ namespace GridFarm
 
                 case FarmStationKind.Craft:
                     options.Add(BagUpgradeOption());
+                    options.Add(ShoeUpgradeOption());
                     AddCraftOptions(options);
                     break;
 
@@ -145,6 +147,8 @@ namespace GridFarm
                     break;
 
                 case FarmStationKind.Vehicles:
+                case FarmStationKind.TractorDispatch:
+                case FarmStationKind.HarvesterDispatch:
                     if (actors != null)
                         options.AddRange(actors.GetOptions(this, kind));
                     break;
@@ -220,6 +224,33 @@ namespace GridFarm
             bagLevel++;
             bag.capacity = CapacityAtLevel(bagLevel);
             Notify($"가방 용량 {BagCapacity:N0}개");
+        }
+
+        int ShoeUpgradeCount => shoeUpgradeCosts?.Length ?? 0;
+
+        float ShoeMultiplier(int level) => ShoeUpgradeCount == 0 ? 1f :
+            1f + .5f * level / ShoeUpgradeCount;
+
+        FarmOption ShoeUpgradeOption()
+        {
+            int level = shoeLevel;
+            float current = runSpeed * ShoeMultiplier(level);
+            if (level >= ShoeUpgradeCount)
+                return Option("신발 업그레이드", $"달리기 {current:0.##} m/s", "최대 단계", false, null);
+
+            int cost = Mathf.Max(0, shoeUpgradeCosts[level]);
+            float next = runSpeed * ShoeMultiplier(level + 1);
+            return Option("신발 업그레이드", $"왼쪽 Shift 달리기 {current:0.##} → {next:0.##} m/s",
+                $"{cost:N0} G", Money >= cost, () => UpgradeShoes(level));
+        }
+
+        void UpgradeShoes(int expectedLevel)
+        {
+            if (shoeLevel != expectedLevel || shoeLevel >= ShoeUpgradeCount ||
+                !Spend(Mathf.Max(0, shoeUpgradeCosts[shoeLevel])))
+                return;
+            shoeLevel++;
+            Notify($"신발 {shoeLevel}단계 · 달리기 {runSpeed * ShoeMultiplier(shoeLevel):0.##} m/s");
         }
 
         void AddCraftOptions(List<FarmOption> options)
@@ -312,11 +343,13 @@ namespace GridFarm
                 return;
 
             FieldLevel++;
-            ResetRemaining = Mathf.Min(ResetRemaining, FieldResetCooldown);
+            ExpansionResetPending = true;
+            ResetRemaining = ExpansionResetDelay;
+            autoResetWait = 0f;
             SetFieldGround();
             AddFieldCells();
             effects.ResetChime();
-            Notify($"농지 확장 완료 · {FieldWidth}×{FieldDepth}");
+            Notify($"농지 확장 완료 · {FieldWidth}×{FieldDepth} · 3초 후 재생");
         }
 
         static string StatsSummary(HarvestLevelStats stats) =>

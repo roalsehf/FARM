@@ -9,6 +9,36 @@ namespace GridFarm
     {
         const string ArtPath = "Assets/Farm/Scene Art";
 
+        public static void InstallMainMenuCamera(FarmGame farm, Bounds ground)
+        {
+            var serialized = new SerializedObject(farm);
+            var property = serialized.FindProperty("mainMenuCamera");
+            if (property.objectReferenceValue != null)
+                return;
+
+            var camera = new GameObject("Farm Top View", typeof(Camera)).GetComponent<Camera>();
+            camera.transform.SetParent(farm.transform, false);
+            camera.transform.SetPositionAndRotation(new Vector3(ground.center.x - 30, ground.max.y + 42, ground.center.z),
+                Quaternion.Euler(90, 0, 0));
+            camera.orthographic = true;
+            camera.orthographicSize = ground.extents.z + 6;
+            camera.farClipPlane = 90;
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = new Color(.20f, .27f, .24f);
+            camera.enabled = false;
+            property.objectReferenceValue = camera;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        public static FarmStation ConfigureDispatch(Transform sign, FarmStationKind kind, string title)
+        {
+            var station = sign.GetComponent<FarmStation>() ?? sign.gameObject.AddComponent<FarmStation>();
+            station.kind = kind;
+            station.title = title;
+            station.interactionDistance = 2.4f;
+            return station;
+        }
+
         public static void InstallUi(FarmUI ui)
         {
             const string path = ArtPath + "/Rounded Panel.png";
@@ -30,6 +60,10 @@ namespace GridFarm
                 importer.SaveAndReimport();
             }
             ui.CreateEditableCanvas(AssetDatabase.LoadAssetAtPath<Sprite>(path));
+            ui.InstallHudArtwork(
+                AssetDatabase.LoadAssetAtPath<Sprite>(ArtPath + "/왼쪽_UI_남은작물.png"),
+                AssetDatabase.LoadAssetAtPath<Sprite>(ArtPath + "/오른쪽_UI_자금_가방.png"));
+            ui.UpdatePauseExitButton();
             EditorUtility.SetDirty(ui);
         }
 
@@ -81,6 +115,7 @@ namespace GridFarm
         public static void PlaceClouds(Transform parent, Bounds ground)
         {
             var group = Group(parent, "반투명 구름");
+            group.gameObject.AddComponent<FarmCloudDrift>();
             var shader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/Farm/FarmSoftCloud.shader");
             var shapes = new Material[3];
             for (int i = 0; i < shapes.Length; i++)

@@ -81,10 +81,10 @@ namespace GridFarm
         public static EquipmentConfig[] Defaults() => new[]
         {
             Make("sickle_01", "낡은 낫", 0, "wheat", 0, new(1, 1, 1, 1, .80f, 1.6f)),
-            Make("sickle_02", "개량 낫", 135, "wheat", 12, new(2, 2, 4, 1, .65f, 2.9f)),
-            Make("sickle_03", "대형 낫", 310, "carrot", 15, new(3, 3, 9, 2, .80f, 3f)),
-            Make("mower_01", "예초기", 540, "cabbage", 20, new(4, 4, 16, 2, .35f, 4f)),
-            Make("harvester_01", "수확 기계", 900, "corn", 30, new(5, 5, 25, 3, .25f, 5f))
+            Make("sickle_02", "개량 낫", 150, "wheat", 12, new(2, 2, 4, 1, .65f, 2.9f)),
+            Make("sickle_03", "대형 낫", 450, "carrot", 15, new(3, 3, 9, 2, .80f, 3f)),
+            Make("mower_01", "예초기", 950, "cabbage", 20, new(4, 4, 16, 2, .35f, 4f)),
+            Make("harvester_01", "수확 기계", 2100, "corn", 30, new(5, 5, 25, 3, .25f, 5f))
         };
 
         static EquipmentConfig Make(string id, string title, int cost, string crop, int count,
@@ -110,6 +110,8 @@ namespace GridFarm
         public string Title, Detail, ActionLabel;
         public bool Enabled;
         public Action Execute;
+        public string EditableName;
+        public Func<string, bool> Rename;
     }
 
     [Serializable]

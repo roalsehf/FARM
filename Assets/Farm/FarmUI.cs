@@ -10,7 +10,7 @@ namespace GridFarm
 {
     [DisallowMultipleComponent]
     [RequireComponent(typeof(FarmGame))]
-    public sealed class FarmUI : MonoBehaviour
+    public sealed partial class FarmUI : MonoBehaviour
     {
         private static readonly Color Forest = Hex(0x19392F);
         private static readonly Color Pine = Hex(0x244B3D);
@@ -80,6 +80,7 @@ namespace GridFarm
             public Text Detail;
             public Text Action;
             public Button Button;
+            public Button RenameButton;
             public Image Fill;
             public FarmOption Option;
             public Color EnabledText, EnabledFill;
@@ -99,10 +100,10 @@ namespace GridFarm
             }
             else
             {
-                if (bagOverlay == null)
+                if (bagOverlay == null || pauseMainButton == null || renameOverlay == null)
                 {
                     roundedSprite = CreatePanelSprite();
-                    BuildBagPanel();
+                    BuildAdditionalPanels();
                 }
                 foreach (Text label in screen.GetComponentsInChildren<Text>(true))
                 {
@@ -117,21 +118,20 @@ namespace GridFarm
             loadButton.onClick.AddListener(farm.Restart);
             quitButton.onClick.AddListener(farm.Quit);
             bagCloseButton.onClick.AddListener(farm.CloseBag);
+            WireAdditionalPanels();
             EnsureEventSystem();
         }
 
 #if UNITY_EDITOR
         public void CreateEditableCanvas(Sprite panelSprite)
         {
-            if (bagOverlay != null)
-                return;
             farm = GetComponent<FarmGame>();
             font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             roundedSprite = panelSprite;
             if (screen == null)
                 BuildCanvas();
             else
-                BuildBagPanel();
+                BuildAdditionalPanels();
             EnsureEventSystem();
             roundedSprite = null;
         }
@@ -162,9 +162,9 @@ namespace GridFarm
             BuildHud();
             BuildStationPanel();
             BuildPausePanel();
-            BuildBagPanel();
             BuildToast();
             optionTemplate = BuildOptionTemplate();
+            BuildAdditionalPanels();
         }
 
         private void OnDestroy()
@@ -180,12 +180,16 @@ namespace GridFarm
         private void LateUpdate()
         {
             FarmStation active = farm.ActiveStation;
-            bool showStation = active != null && !farm.Paused;
-            bool showPause = farm.Paused;
-            bool showBag = farm.BagOpen && !showPause;
+            bool showMain = farm.AtMainMenu;
+            bool showStation = active != null && !farm.Paused && !showMain;
+            bool showPause = farm.Paused && !showMain;
+            bool showBag = farm.BagOpen && !showPause && !showMain;
             bool modal = showStation || showPause || showBag;
 
+            hud.gameObject.SetActive(!showMain);
             stationOverlay.gameObject.SetActive(showStation);
+            if (!showStation && renameOverlay.gameObject.activeSelf)
+                CloseRename();
             pauseOverlay.gameObject.SetActive(showPause);
             bool bagChanged = bagOverlay.gameObject.activeSelf != showBag;
             bagOverlay.gameObject.SetActive(showBag);
@@ -196,7 +200,7 @@ namespace GridFarm
             string focus = farm.FocusExtra;
             if (string.IsNullOrEmpty(focus) && farm.FocusStation != null)
                 focus = farm.FocusStation.title;
-            bool showPrompt = !modal && !farm.IsDriving && !string.IsNullOrEmpty(focus);
+            bool showPrompt = !showMain && !modal && !farm.IsDriving && !string.IsNullOrEmpty(focus);
             prompt.gameObject.SetActive(showPrompt);
             if (showPrompt)
                 promptLabel.text = focus;
@@ -370,10 +374,6 @@ namespace GridFarm
             saveButton = ActionButton("Save", pauseCard, "농장 저장", Paper, Ink);
             loadButton = ActionButton("Load", pauseCard, "마지막 저장 불러오기", Paper, Ink);
             quitButton = ActionButton("Quit", pauseCard, "게임 종료", Paper, Ink);
-            var actions = new[] { resumeButton, saveButton, loadButton, quitButton };
-            for (int index = 0; index < actions.Length; index++)
-                SpanTop((RectTransform)actions[index].transform, 133 + index * 64, 32, 32, 52);
-
             Text hint = Label("Esc   계속하기", pauseCard, 15, Muted, TextAnchor.MiddleCenter);
             hint.rectTransform.anchorMin = new Vector2(0, 0);
             hint.rectTransform.anchorMax = new Vector2(1, 0);
@@ -439,8 +439,8 @@ namespace GridFarm
             SetBar(cropProgress, farm.RemainingCells, farm.TotalCells);
             SetBar(bagProgress, farm.BagCount, farm.BagCapacity);
             controlsLabel.text = farm.IsDriving
-                ? "WASD  운전     V  시점     E  하차     Q  가방     Esc  메뉴"
-                : "WASD  이동     좌클릭 유지  수확     E  상호작용     Q  가방     Esc  메뉴";
+                ? "WASD 운전   Space 브레이크   V 시점   E 하차   Q 가방   Esc 메뉴"
+                : "WASD 이동   왼쪽 Shift 달리기   좌클릭 수확   E 상호작용   Q 가방   Esc 메뉴";
         }
 
         private void UpdateStation(FarmStation station, bool resetScroll)
@@ -471,6 +471,7 @@ namespace GridFarm
                 row.Title.text = option.Title;
                 row.Detail.text = option.Detail;
                 row.Action.text = option.ActionLabel;
+                UpdateRenameButton(row);
                 row.Button.interactable = option.Enabled && option.Execute != null;
                 row.Action.color = row.Button.interactable ? row.EnabledText : disabledOptionText;
                 row.Fill.color = row.Button.interactable ? row.EnabledFill : disabledOptionFill;
@@ -512,7 +513,8 @@ namespace GridFarm
                 Root = root,
                 Title = root.Find("Title").GetComponent<Text>(),
                 Detail = root.Find("Detail").GetComponent<Text>(),
-                Button = root.GetComponentInChildren<Button>(true)
+                Button = root.Find("Option Action").GetComponent<Button>(),
+                RenameButton = root.Find("Rename Worker").GetComponent<Button>()
             };
             row.Action = row.Button.GetComponentInChildren<Text>(true);
             row.Fill = (Image)row.Button.targetGraphic;
@@ -526,6 +528,7 @@ namespace GridFarm
                 option.Execute?.Invoke();
                 nextRefresh = 0f;
             });
+            row.RenameButton.onClick.AddListener(() => OpenRename(row.Option));
             return row;
         }
 
@@ -546,6 +549,8 @@ namespace GridFarm
 
         private string ResetStatus()
         {
+            if (farm.ExpansionResetPending)
+                return $"확장 후 재생까지 {Mathf.CeilToInt(farm.ResetRemaining)}초";
             return farm.CanReset ? "농지 재생 가능" : $"재생까지 {Mathf.CeilToInt(farm.ResetRemaining)}초";
         }
 
@@ -600,6 +605,8 @@ namespace GridFarm
 
         private static void SetBar(RectTransform bar, int count, int max)
         {
+            if (bar == null)
+                return;
             float amount = max > 0 ? Mathf.Clamp01((float)count / max) : 0f;
             bar.anchorMax = new Vector2(amount, 1f);
         }

@@ -9,9 +9,11 @@ namespace GridFarm
     [DisallowMultipleComponent]
     public sealed partial class FarmGame : MonoBehaviour
     {
+        internal const string MainSceneName = "MAIN";
         [Header("씬 연결")]
         public Transform player;
         public Camera playerCamera;
+        [SerializeField] Camera mainMenuCamera;
         public Transform heldTool;
         public FarmStation[] stations;
         public InputActionAsset playerActions;
@@ -25,7 +27,9 @@ namespace GridFarm
         [InspectorName("시작 가방 용량")]
         [Min(1)] public int bagCapacity = 20;
         [InspectorName("가방 업그레이드 단계별 비용")]
-        [SerializeField] int[] bagUpgradeCosts = { 90, 280, 750, 1800 };
+        [SerializeField] int[] bagUpgradeCosts = { 90, 350, 950, 2400 };
+        [InspectorName("신발 업그레이드 단계별 비용")]
+        [SerializeField] int[] shoeUpgradeCosts = { 100, 420, 1250 };
         [InspectorName("손수확 적재함 용량"), Min(0), Tooltip("0이면 용량 제한이 없습니다.")]
         public int handDepotCapacity;
         [InspectorName("차량 하역 적재함 용량"), Min(0), Tooltip("0이면 용량 제한이 없습니다.")]
@@ -34,7 +38,7 @@ namespace GridFarm
         [Min(0)] public int startingMoney;
         [InspectorName("재생 대기 시간 (초)")]
         [Min(0)] public float resetCooldownSeconds = 60;
-        [InspectorName("자동 재생 구매 비용"), Min(0)] public int autoResetCost = 650;
+        [InspectorName("자동 재생 구매 비용"), Min(0)] public int autoResetCost = 950;
         [InspectorName("자동 재생 필요 확장 단계"), Min(0)] public int autoResetFieldLevel = 2;
         [InspectorName("자동 재생 연출 대기 (초)"), Min(0)] public float autoResetDelaySeconds;
         [InspectorName("자동 저장 간격 (초)"), Min(1)] public float autosaveInterval = 8f;
@@ -65,9 +69,13 @@ namespace GridFarm
         public float NoticeUntil { get; private set; }
         public float ResetRemaining { get; private set; }
         public bool Paused { get; private set; }
+        public bool AtMainMenu { get; private set; }
+        public bool HasSavedFarm { get; private set; }
         public bool IsDriving => actors != null && actors.IsDriving;
         public string DrivingStatus => actors != null ? actors.DrivingStatus : "";
-        public bool CanReset => ResetRemaining <= 0 || (TotalCells > 0 && RemainingCells == 0);
+        public bool ExpansionResetPending { get; private set; }
+        public bool CanReset => !ExpansionResetPending &&
+            (ResetRemaining <= 0 || (TotalCells > 0 && RemainingCells == 0));
         public bool AutoResetUnlocked { get; private set; }
         public bool AutoResetEnabled { get; private set; }
         public IReadOnlyList<FarmCell> ReadyCells => cells;
@@ -91,6 +99,9 @@ namespace GridFarm
         bool[] ownedTools;
         int equippedTool;
         int bagLevel;
+        int shoeLevel;
+        static bool enterGameAfterReload;
+        bool startedGameplay;
         Vector3 spawnPosition, toolRestPosition;
         Quaternion spawnRotation, toolRestRotation;
         float pitch, fallVelocity, attackTimer, inputDelay, nextAutoSave;
@@ -134,6 +145,7 @@ namespace GridFarm
             ownedTools[0] = true;
             Money = startingMoney;
             var save = ReadSave();
+            HasSavedFarm = save != null;
             var savedField = ApplySave(save);
             SetFieldGround();
             AddFieldCells();
@@ -144,9 +156,13 @@ namespace GridFarm
             SyncPitch();
             nextAutoSave = Time.unscaledTime + Mathf.Max(1f, autosaveInterval);
             initialized = true;
-            SetCursor(true);
-            if (save == null)
-                Notify("들녘 농장에 오신 것을 환영합니다");
+            if (enterGameAfterReload || !SceneManager.GetSceneByName(MainSceneName).isLoaded)
+            {
+                enterGameAfterReload = false;
+                StartGame();
+            }
+            else
+                OpenMainMenu();
         }
 
         public void PrepareEquipment()
@@ -176,6 +192,8 @@ namespace GridFarm
 
         void Update()
         {
+            if (AtMainMenu)
+                return;
             var keyboard = Keyboard.current;
             var mouse = Mouse.current;
             if (keyboard?.escapeKey.wasPressedThisFrame == true)
@@ -207,23 +225,13 @@ namespace GridFarm
             }
 
             float dt = Time.deltaTime;
-            if (ResetRemaining > 0)
-                ResetRemaining = Mathf.Max(0, ResetRemaining - dt);
-            if (AutoResetEnabled && CanReset)
-            {
-                autoResetWait += dt;
-                if (autoResetWait >= autoResetDelaySeconds)
-                    ResetFarm();
-            }
-            else
-            {
-                autoResetWait = 0;
-            }
+            TickFieldReset(dt);
 
             bool panelOpen = ActiveStation != null || BagOpen;
             Vector2 move = panelOpen ? Vector2.zero : moveAction?.ReadValue<Vector2>() ?? ReadMove(keyboard);
             Vector2 look = panelOpen ? Vector2.zero : lookAction?.ReadValue<Vector2>() ?? mouse?.delta.ReadValue() ?? Vector2.zero;
-            actors?.Tick(this, dt, move, look);
+            bool braking = !panelOpen && (jumpAction?.IsPressed() ?? keyboard?.spaceKey.isPressed == true);
+            actors?.Tick(this, dt, move, look, braking);
             if (!IsDriving)
             {
                 if (!panelOpen)
@@ -271,7 +279,7 @@ namespace GridFarm
                 if (controller.isGrounded && jump)
                     fallVelocity = 4.5f;
                 fallVelocity -= 17f * dt;
-                float speed = sprint ? runSpeed : walkSpeed;
+                float speed = sprint ? runSpeed * ShoeMultiplier(shoeLevel) : walkSpeed;
                 var velocity = (player.right * move.x + player.forward * move.y) * speed;
                 velocity.y = fallVelocity;
                 controller.Move(velocity * dt);
@@ -325,11 +333,16 @@ namespace GridFarm
                 best = rank;
                 FocusStation = station;
             }
+            if (IsDispatch(FocusStation))
+                FocusExtra = null;
         }
+
+        static bool IsDispatch(FarmStation station) => station != null &&
+            (station.kind == FarmStationKind.TractorDispatch || station.kind == FarmStationKind.HarvesterDispatch);
 
         void Interact()
         {
-            if (actors != null && actors.TryInteract(this))
+            if (!IsDispatch(FocusStation) && actors != null && actors.TryInteract(this))
             {
                 CancelSwing();
                 SyncPitch();
@@ -368,7 +381,7 @@ namespace GridFarm
         void OnApplicationFocus(bool focused)
         {
             if (initialized && focused)
-                SetCursor(!Paused && ActiveStation == null && !BagOpen);
+                SetCursor(!AtMainMenu && !Paused && ActiveStation == null && !BagOpen);
         }
 
         void OnDestroy()
@@ -376,7 +389,7 @@ namespace GridFarm
             ReleaseCropMaterials();
             if (activeInput != null)
                 Destroy(activeInput);
-            if (Paused)
+            if (Paused || AtMainMenu)
                 Time.timeScale = 1;
         }
 
@@ -516,9 +529,64 @@ namespace GridFarm
 
         public void Restart()
         {
+            if (!HasSavedFarm)
+                return;
+            ReloadFarm(true);
+        }
+
+        void ReloadFarm(bool playAfterReload)
+        {
+            enterGameAfterReload = playAfterReload;
             reloading = true;
             Time.timeScale = 1;
-            SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+            string scene = SceneManager.GetSceneByName(MainSceneName).isLoaded ? MainSceneName : gameObject.scene.name;
+            SceneManager.LoadScene(scene);
+        }
+
+        public void OpenMainMenu()
+        {
+            if (!SceneManager.GetSceneByName(MainSceneName).isLoaded)
+                SceneManager.LoadSceneAsync(MainSceneName, LoadSceneMode.Additive);
+            AtMainMenu = true;
+            Paused = false;
+            ActiveStation = null;
+            BagOpen = false;
+            CancelSwing();
+            Time.timeScale = 0;
+            SetMenuCamera(true);
+            SetCursor(false);
+        }
+
+        public void StartGame()
+        {
+            AtMainMenu = false;
+            startedGameplay = true;
+            Time.timeScale = 1;
+            inputDelay = .22f;
+            SetMenuCamera(false);
+            SetCursor(true);
+        }
+
+        void SetMenuCamera(bool menu)
+        {
+            if (menu && mainMenuCamera == null)
+            {
+                mainMenuCamera = new GameObject("Farm Top View", typeof(Camera)).GetComponent<Camera>();
+                mainMenuCamera.transform.SetParent(transform, false);
+                mainMenuCamera.transform.SetPositionAndRotation(spawnPosition + new Vector3(-20, 42, 64),
+                    Quaternion.Euler(90, 0, 0));
+                mainMenuCamera.orthographic = true;
+                mainMenuCamera.orthographicSize = 88;
+                mainMenuCamera.farClipPlane = 90;
+            }
+            if (mainMenuCamera != null)
+            {
+                int cloudLayer = FarmCloudDrift.RenderLayer;
+                if (menu && cloudLayer >= 0)
+                    mainMenuCamera.cullingMask &= ~(1 << cloudLayer);
+                mainMenuCamera.enabled = menu;
+            }
+            playerCamera.enabled = !menu;
         }
 
         public void Quit()

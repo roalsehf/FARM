@@ -18,10 +18,10 @@ namespace GridFarm
         public float heightTolerance = .7f;
 
         [Header("작물 이동 연출")]
-        [Min(1), Tooltip("한 번에 가방에서 적재소로 옮길 작물 수입니다.")]
-        public int itemsPerPulse = 4;
-        [Min(.03f), Tooltip("적재 묶음 사이의 시간(초)입니다.")]
-        public float pulseInterval = .14f;
+        [Min(.1f), Tooltip("적재를 시작할 때 초당 옮기는 작물 수입니다.")]
+        public float startingRate = 2;
+        [Min(.1f), Tooltip("원 안에 머무르는 매초 초당 적재량에 더하는 값입니다.")]
+        public float rateGainPerSecond = 12;
         [Min(.1f), Tooltip("작물이 플레이어에서 적재소까지 이동하는 시간(초)입니다.")]
         public float flightDuration = .52f;
         [Min(0), Tooltip("작물 이동 경로의 포물선 높이(m)입니다.")]
@@ -48,7 +48,7 @@ namespace GridFarm
             public Transform visual;
             public Vector3 start, end, scale;
             public Quaternion rotation;
-            public float elapsed;
+            public float elapsed, duration;
         }
 
         readonly List<Flight> flights = new();
@@ -56,7 +56,8 @@ namespace GridFarm
         Mesh markerMesh;
         Material markerMaterial;
         MaterialPropertyBlock ringProperties;
-        float nextPulse, markerActivity;
+        float loadingTime, markerActivity;
+        double loadingCredit;
 
         public bool Contains(Vector3 position)
         {
@@ -75,25 +76,46 @@ namespace GridFarm
             {
                 float dt = Time.deltaTime;
                 AnimateFlights(dt);
-                bool loading = !farm.Paused && !farm.IsDriving && farm.player != null &&
-                    farm.BagCount > 0 && Contains(farm.player.position);
-                if (loading && Time.time >= nextPulse)
+                bool inside = !farm.IsDriving && farm.player != null && Contains(farm.player.position);
+                bool loading = inside && !farm.Paused && !farm.AtMainMenu && farm.BagCount > 0;
+                if (loading)
+                    LoadCrops(dt);
+                else if (!inside)
                 {
-                    nextPulse = Time.time + Mathf.Max(.03f, pulseInterval);
-                    int moved = farm.DepositHandCrops(Mathf.Max(1, itemsPerPulse), out string cropId);
-                    if (moved > 0)
-                        LaunchCrops(cropId, moved);
-                }
-                else if (!loading)
-                {
-                    nextPulse = 0;
+                    loadingTime = 0;
+                    loadingCredit = 0;
                 }
                 markerActivity = Mathf.MoveTowards(markerActivity, loading || flights.Count > 0 ? 1 : 0, dt * 7);
             }
             DrawMarker(playing ? markerActivity : 0, playing ? Time.time : 0);
         }
 
-        void LaunchCrops(string cropId, int moved)
+        void LoadCrops(float dt)
+        {
+            float baseRate = Mathf.Max(.1f, startingRate);
+            float gain = Mathf.Max(.1f, rateGainPerSecond);
+            loadingCredit += dt * (baseRate + gain * (loadingTime + dt * .5f));
+            loadingTime += dt;
+            int available = (int)System.Math.Min(loadingCredit, farm.BagCount);
+            float speed = baseRate + gain * loadingTime;
+            float duration = Mathf.Max(.08f, flightDuration * Mathf.Sqrt(baseRate / speed));
+            while (available > 0)
+            {
+                int moved = farm.DepositHandCrops(available, out string cropId);
+                if (moved == 0)
+                {
+                    loadingCredit = 0;
+                    break;
+                }
+                available -= moved;
+                loadingCredit -= moved;
+                LaunchCrops(cropId, moved, duration);
+            }
+            if (farm.BagCount == 0)
+                loadingCredit = 0;
+        }
+
+        void LaunchCrops(string cropId, int moved, float duration)
         {
             GameObject prefab = null;
             foreach (var crop in farm.crops)
@@ -144,19 +166,18 @@ namespace GridFarm
                 flights.Add(new Flight
                 {
                     visual = visual, start = start, end = destination + right * (spread * .06f),
-                    scale = visual.localScale, rotation = rotation, elapsed = -.032f * i
+                    scale = visual.localScale, rotation = rotation, elapsed = -.032f * i, duration = duration
                 });
             }
         }
 
         void AnimateFlights(float dt)
         {
-            float duration = Mathf.Max(.1f, flightDuration);
             for (int i = flights.Count - 1; i >= 0; i--)
             {
                 Flight flight = flights[i];
                 flight.elapsed += dt;
-                if (flight.visual == null || flight.elapsed >= duration)
+                if (flight.visual == null || flight.elapsed >= flight.duration)
                 {
                     if (flight.visual != null)
                         Destroy(flight.visual.gameObject);
@@ -169,7 +190,7 @@ namespace GridFarm
 
                 if (!flight.visual.gameObject.activeSelf)
                     flight.visual.gameObject.SetActive(true);
-                float t = flight.elapsed / duration;
+                float t = flight.elapsed / flight.duration;
                 Vector3 position = Vector3.Lerp(flight.start, flight.end, t);
                 position.y += flightArcHeight * 4 * t * (1 - t);
                 flight.visual.SetPositionAndRotation(position, flight.rotation * Quaternion.Euler(t * 130, t * 175, 0));
@@ -241,7 +262,8 @@ namespace GridFarm
                     Release(flight.visual.gameObject);
             }
             flights.Clear();
-            nextPulse = markerActivity = 0;
+            loadingTime = markerActivity = 0;
+            loadingCredit = 0;
             ReleaseMarker();
             if (ringRenderer != null)
                 ringRenderer.SetPropertyBlock(null);

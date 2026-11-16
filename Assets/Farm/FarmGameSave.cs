@@ -7,12 +7,14 @@ namespace GridFarm
 {
     public sealed partial class FarmGame
     {
+        const int SaveVersion = 3;
+
         [Serializable]
         sealed class SaveData
         {
-            public int version = 2, money, fieldLevel, bagLevel;
+            public int version = SaveVersion, money, fieldLevel, bagLevel, shoeLevel;
             public float resetRemaining;
-            public bool autoResetUnlocked, autoResetEnabled;
+            public bool autoResetUnlocked, autoResetEnabled, expansionResetPending;
             public string equipped, actors;
             public FarmStock bag, handDepot, vehicleDepot;
             public PlotRecord field;
@@ -50,7 +52,7 @@ namespace GridFarm
             try
             {
                 var data = JsonUtility.FromJson<SaveData>(File.ReadAllText(path));
-                if (data != null && (data.version == 1 || data.version == 2))
+                if (data != null && data.version >= 1 && data.version <= SaveVersion)
                     return data;
                 Debug.LogWarning("Unknown farm save version: " + path);
             }
@@ -70,13 +72,19 @@ namespace GridFarm
             AutoResetUnlocked = save.autoResetUnlocked;
             AutoResetEnabled = save.autoResetEnabled && AutoResetUnlocked;
             bagLevel = Mathf.Clamp(save.bagLevel, 0, BagUpgradeCount);
+            shoeLevel = Mathf.Clamp(save.shoeLevel, 0, ShoeUpgradeCount);
             bag.capacity = CapacityAtLevel(bagLevel);
             bag.Restore(save.bag, IsKnownCrop);
             handDepot.Restore(save.handDepot, IsKnownCrop);
             vehicleDepot.Restore(save.vehicleDepot, IsKnownCrop);
             FieldLevel = Mathf.Clamp(save.fieldLevel, 0, MaxFieldLevel);
             var savedField = save.version == 1 ? MigrateLegacyField(save.plots) : save.field;
-            ResetRemaining = Mathf.Clamp(save.resetRemaining, 0, FieldResetCooldown);
+            ExpansionResetPending = save.expansionResetPending && FieldLevel > 0;
+            // Version 2 stored the shortened recurring cooldown for expanded fields.
+            if (save.version == 2 && FieldLevel > 0 && save.resetRemaining > 0 && save.resetRemaining <= ExpansionResetDelay)
+                ResetRemaining = FieldResetCooldown;
+            else
+                ResetRemaining = Mathf.Clamp(save.resetRemaining, 0, ExpansionResetPending ? ExpansionResetDelay : FieldResetCooldown);
             if (savedField?.id == Field.id)
             {
                 if (IsKnownCrop(savedField.planted))
@@ -141,16 +149,42 @@ namespace GridFarm
 
         public void Save() => WriteSave(true);
 
+        public void ResetGameProgress()
+        {
+            if (!AtMainMenu || reloading)
+                return;
+            string path = SavePath;
+            try
+            {
+                File.Delete(path + ".tmp");
+                File.Delete(path + ".bak");
+                File.Delete(path);
+            }
+            catch (DirectoryNotFoundException)
+            {
+                // A farm that has never been saved has no directory to clear.
+            }
+            catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException)
+            {
+                Debug.LogWarning("Could not reset the farm: " + exception.Message);
+                Notify("농장 초기화에 실패했습니다.");
+                return;
+            }
+            ReloadFarm(false);
+        }
+
         void WriteSave(bool announce)
         {
-            if (!initialized || reloading)
+            if (!initialized || reloading || !startedGameplay)
                 return;
             var data = new SaveData
             {
                 money = Money,
                 bagLevel = bagLevel,
+                shoeLevel = shoeLevel,
                 fieldLevel = FieldLevel,
                 resetRemaining = ResetRemaining,
+                expansionResetPending = ExpansionResetPending,
                 autoResetUnlocked = AutoResetUnlocked,
                 autoResetEnabled = AutoResetEnabled,
                 equipped = equipment[equippedTool].equipmentId,
@@ -187,6 +221,7 @@ namespace GridFarm
                 else
                     File.Move(temporary, path);
                 dirty = false;
+                HasSavedFarm = true;
                 if (announce)
                     Notify("농장 진행 상황을 저장했습니다.");
             }

@@ -80,14 +80,15 @@ namespace GridFarm
             FarmActors actors = systems.gameObject.AddComponent<FarmActors>();
             SetUpActors(actors, systems);
             CreatePlayer(farm);
+            FarmScenePresentation.InstallMainMenuCamera(farm, ground);
             farm.plots = plots.ToArray();
             farm.stations = stations.ToArray();
             farm.crops = new[]
             {
-                Crop("wheat", "밀", 3, 0, "Env_Plant_Maze", 0.86f),
-                Crop("carrot", "당근", 5, 1, "Env_Plant_Carrot", 0.48f),
-                Crop("cabbage", "양배추", 8, 2, "Env_Plant_Cabbage", 0.58f),
-                Crop("corn", "옥수수", 12, 3, "Env_Plant_Corn_Mature", 1.07f)
+                Crop("wheat", "밀", 3, 30, 0, "Env_Plant_Maze", 0.86f),
+                Crop("carrot", "당근", 5, 130, 1, "Env_Plant_Carrot", 0.48f),
+                Crop("cabbage", "양배추", 8, 390, 2, "Env_Plant_Cabbage", 0.58f),
+                Crop("corn", "옥수수", 12, 950, 3, "Env_Plant_Corn_Mature", 1.07f)
             };
 
             FarmAuthoredSceneSetup.AddDepositZone(farm);
@@ -95,7 +96,11 @@ namespace GridFarm
             if (!EditorSceneManager.SaveScene(scene, ScenePath))
                 throw new InvalidOperationException($"Could not save {ScenePath}");
 
-            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
+            EditorBuildSettings.scenes = new[]
+            {
+                new EditorBuildSettingsScene("Assets/Scenes/MAIN.unity", true),
+                new EditorBuildSettingsScene(ScenePath, true)
+            };
             if (SceneView.lastActiveSceneView != null)
             {
                 SceneView.lastActiveSceneView.LookAtDirect(
@@ -221,11 +226,12 @@ namespace GridFarm
             actors.navigation = surface;
         }
 
-        private FarmCrop Crop(string id, string title, int price, int fieldLevel, string asset, float visualSpan)
+        private FarmCrop Crop(string id, string title, int price, int changeCost, int fieldLevel, string asset,
+            float visualSpan)
         {
             return new FarmCrop
             {
-                id = id, title = title, price = price, unlockFieldLevel = fieldLevel,
+                id = id, title = title, price = price, changeCost = changeCost, unlockFieldLevel = fieldLevel,
                 visual = Prefab(Environment, asset), visualSpan = visualSpan
             };
         }

@@ -7,7 +7,7 @@ namespace GridFarm
     public sealed partial class FarmGame
     {
         const int CropChunkSize = 16;
-        const float ExpandedResetCooldown = 3f;
+        const float ExpansionResetDelay = 3f;
 
         readonly Dictionary<Vector2Int, FarmCell> fieldGrid = new();
         readonly Dictionary<Vector2Int, CropChunk> cropChunks = new();
@@ -16,7 +16,29 @@ namespace GridFarm
         string displayedCrop;
 
         int FirstFieldColumn => FieldLevel == 0 ? 0 : Field.expansions[FieldLevel - 1].firstColumn;
-        float FieldResetCooldown => FieldLevel == 0 ? Mathf.Max(.1f, resetCooldownSeconds) : ExpandedResetCooldown;
+        float FieldResetCooldown => Mathf.Max(.1f, resetCooldownSeconds);
+
+        void TickFieldReset(float deltaTime)
+        {
+            ResetRemaining = Mathf.Max(0f, ResetRemaining - deltaTime);
+            if (ExpansionResetPending)
+            {
+                if (ResetRemaining <= 0f)
+                {
+                    ExpansionResetPending = false;
+                    ResetFarm();
+                }
+                return;
+            }
+            if (!AutoResetEnabled || !CanReset)
+            {
+                autoResetWait = 0f;
+                return;
+            }
+            autoResetWait += deltaTime;
+            if (autoResetWait >= autoResetDelaySeconds)
+                ResetFarm();
+        }
 
         sealed class CropChunk
         {

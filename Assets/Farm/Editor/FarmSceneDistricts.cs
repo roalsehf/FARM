@@ -54,6 +54,10 @@ namespace GridFarm
             FloatingStationLabel(purchase, "농기계구매소", 12, roof + 1.0f, -24.7f, rust.color, .87f);
             DrawVehicleBay(purchase, "트랙터 출고", 22, -22, 7.4f, 9.5f);
             DrawVehicleBay(purchase, "콤바인 출고", 32, -22, 8.4f, 10.4f);
+            stations.Add(FarmScenePresentation.ConfigureDispatch(
+                purchase.Find("트랙터 출고 구획/트랙터 출고 표지판"), FarmStationKind.TractorDispatch, "트랙터 출고장"));
+            stations.Add(FarmScenePresentation.ConfigureDispatch(
+                purchase.Find("콤바인 출고 구획/콤바인 출고 표지판"), FarmStationKind.HarvesterDispatch, "콤바인 출고장"));
 
             Transform unload = At(parent, "차량 하역장 구역", 0, 0, 0);
             Place(unload, Buildings, "Building_Barn_Big_01", -33.5f, -23, 90, 8.0f, true);
@@ -91,13 +95,13 @@ namespace GridFarm
                 cultivatedGround = starterGround, initialVisuals = initialVisuals,
                 expansions = new[]
                 {
-                    CreateFieldExpansion(root, 10, 20, 95),
-                    CreateFieldExpansion(root, 20, 20, 180),
-                    CreateFieldExpansion(root, 20, 40, 350),
-                    CreateFieldExpansion(root, 40, 40, 700, -16),
-                    CreateFieldExpansion(root, 40, 80, 1250, -16),
-                    CreateFieldExpansion(root, 80, 80, 2400, -49),
-                    CreateFieldExpansion(root, 106, 121, 4800, -74)
+                    CreateFieldExpansion(root, 10, 20, 90),
+                    CreateFieldExpansion(root, 20, 20, 240),
+                    CreateFieldExpansion(root, 20, 40, 600),
+                    CreateFieldExpansion(root, 40, 40, 1400, -16),
+                    CreateFieldExpansion(root, 40, 80, 3400, -16),
+                    CreateFieldExpansion(root, 80, 80, 7800, -49),
+                    CreateFieldExpansion(root, 106, 121, 17500, -74)
                 }
             });
 

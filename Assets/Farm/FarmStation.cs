@@ -10,7 +10,9 @@ namespace GridFarm
         Expansion = 4,
         Workers = 5,
         Vehicles = 6,
-        Unload = 7
+        Unload = 7,
+        TractorDispatch = 8,
+        HarvesterDispatch = 9
     }
 
     public sealed class FarmStation : MonoBehaviour
